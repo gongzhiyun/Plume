@@ -1,0 +1,24 @@
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# Local build & signing overrides (keep personal certificates / Bundle ID private)
+.env.local
+
+# Build artifacts & Swift / Xcode
+*.app/
+build/
+.build/
+.swiftpm/
+DerivedData/
+*.xcodeproj/xcuserdata/
+*.xcworkspace/xcuserdata/
+
+# Editor & temporary files
+*.swp
+*.swo
+*~
+.vscode/
+.idea/
