@@ -136,6 +136,7 @@ final class Qingyu: NSObject, NSApplicationDelegate, NSWindowDelegate {
             explainScreen()
         }
         Desktop.warmApps()
+        Desktop.warmOCR()
         show()
     }
 
@@ -738,7 +739,12 @@ final class Qingyu: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 frame = nil
             }
             try Task.checkCancellation()
-            let focusLine = sharing ? Desktop.focusSummary(for: app).map { "\n当前焦点：\($0)" } ?? "" : ""
+            let focusLine: String
+            if sharing, let summary = await Desktop.focusSummary(for: app) {
+                focusLine = "\n当前焦点：\(summary)"
+            } else {
+                focusLine = ""
+            }
             let context = sharing
                 ? "附当前截图。前台应用：\(app?.localizedName ?? "")（\(app?.bundleIdentifier ?? "")）\(focusLine)"
                 : "此次没有截图，屏幕共享已关闭。"

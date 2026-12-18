@@ -4,6 +4,7 @@ import Carbon.HIToolbox
 import ImageIO
 import UniformTypeIdentifiers
 import Vision
+import os
 
 extension NSScreen {
     var displayID: CGDirectDisplayID? {
@@ -238,6 +239,37 @@ enum Desktop {
     static let chromeBundle = "com.google.Chrome"
     private static let captureCache = ScreenCaptureCache()
     private static let appIndex = AppIndex()
+    private final class TimedGate<T: Sendable>: @unchecked Sendable {
+        private let lock = OSAllocatedUnfairLock()
+        private var continuation: CheckedContinuation<T?, Never>?
+        private var done = false
+        private var early: T??
+
+        func attach(_ c: CheckedContinuation<T?, Never>) {
+            let immediate: T?? = lock.withLock {
+                if done { return early }
+                continuation = c
+                return nil
+            }
+            if let result = immediate { c.resume(returning: result) }
+        }
+
+        func finish(_ value: T?) {
+            let c: CheckedContinuation<T?, Never>? = lock.withLock {
+                guard !done else { return nil }
+                done = true
+                if let current = continuation {
+                    continuation = nil
+                    return current
+                }
+                early = .some(value)
+                return nil
+            }
+            c?.resume(returning: value)
+        }
+    }
+
+    nonisolated private static let ocrState = OSAllocatedUnfairLock(initialState: (started: false, ready: false))
 
     static func settings(_ pane: String) {
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_" + pane)!)
@@ -246,6 +278,53 @@ enum Desktop {
     static func warmApps() {
         Task.detached(priority: .utility) {
             await appIndex.warm()
+        }
+    }
+
+    /// Compiles and caches the Apple Vision zh-Hans/en-US model once in the background
+    /// so interactive clicks never stall on first-run CoreML/ANE compilation.
+    static func warmOCR() {
+        let shouldStart = ocrState.withLock { state -> Bool in
+            if state.started { return false }
+            state.started = true
+            return true
+        }
+        guard shouldStart else { return }
+        DispatchQueue.global(qos: .utility).async {
+            let colorSpace = CGColorSpaceCreateDeviceGray()
+            guard let ctx = CGContext(data: nil, width: 64, height: 32, bitsPerComponent: 8,
+                                      bytesPerRow: 64, space: colorSpace,
+                                      bitmapInfo: CGImageAlphaInfo.none.rawValue),
+                  let blank = ctx.makeImage() else { return }
+            let request = VNRecognizeTextRequest()
+            request.recognitionLevel = .accurate
+            request.recognitionLanguages = ["zh-Hans", "en-US"]
+            request.usesLanguageCorrection = false
+            _ = try? VNImageRequestHandler(cgImage: blank, options: [:]).perform([request])
+            ocrState.withLock { $0.ready = true }
+        }
+    }
+
+    /// Runs blocking C/AX/Vision work off the cooperative pool with a hard wall-clock timeout.
+    nonisolated private static func timed<T: Sendable>(
+        milliseconds: Int,
+        work: @escaping @Sendable () -> T?
+    ) async -> T? {
+        let gate = TimedGate<T>()
+        let timeout = Task.detached(priority: .userInitiated) {
+            try? await Task.sleep(for: .milliseconds(milliseconds))
+            gate.finish(nil)
+        }
+        DispatchQueue.global(qos: .userInitiated).async {
+            gate.finish(work())
+        }
+        return await withTaskCancellationHandler {
+            let val = await withCheckedContinuation { gate.attach($0) }
+            timeout.cancel()
+            return val
+        } onCancel: {
+            timeout.cancel()
+            gate.finish(nil)
         }
     }
 
@@ -315,7 +394,7 @@ enum Desktop {
                        y: frame.maxY - min(y * frame.height / 1000, frame.height - 1))
     }
 
-    private static func axString(_ element: AXUIElement, _ attr: String) -> String? {
+    nonisolated private static func axString(_ element: AXUIElement, _ attr: String) -> String? {
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, attr as CFString, &value) == .success,
               let text = value as? String else { return nil }
@@ -323,7 +402,7 @@ enum Desktop {
         return trimmed.isEmpty ? nil : trimmed
     }
 
-    private static func axRect(_ element: AXUIElement) -> CGRect? {
+    nonisolated private static func axRect(_ element: AXUIElement) -> CGRect? {
         var posRef: CFTypeRef?, sizeRef: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, kAXPositionAttribute as CFString, &posRef) == .success,
               AXUIElementCopyAttributeValue(element, kAXSizeAttribute as CFString, &sizeRef) == .success,
@@ -337,90 +416,101 @@ enum Desktop {
         return CGRect(origin: pos, size: size)
     }
 
-    private static func axElement(_ ref: CFTypeRef?) -> AXUIElement? {
+    nonisolated private static func axElement(_ ref: CFTypeRef?) -> AXUIElement? {
         guard let ref, CFGetTypeID(ref) == AXUIElementGetTypeID() else { return nil }
         return (ref as! AXUIElement)
     }
 
-    /// Reads only the focused UI element (~1ms, 120ms IPC timeout) so the model knows whether an input is already focused.
-    static func focusSummary(for app: NSRunningApplication?) -> String? {
+    /// Reads only the focused UI element off-main with a hard 100ms cap so UI/capture never stalls.
+    static func focusSummary(for app: NSRunningApplication?) async -> String? {
         guard canControl, !IsSecureEventInputEnabled(), let app,
               app.processIdentifier != getpid(),
               !AppPolicy.isPrivate(app.bundleIdentifier ?? "") else { return nil }
-        let appEl = AXUIElementCreateApplication(app.processIdentifier)
-        AXUIElementSetMessagingTimeout(appEl, 0.12)
-        var focusedRef: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(appEl, kAXFocusedUIElementAttribute as CFString, &focusedRef) == .success,
-              let el = axElement(focusedRef) else { return nil }
-        AXUIElementSetMessagingTimeout(el, 0.08)
-        let role = axString(el, kAXRoleAttribute) ?? ""
-        let subrole = axString(el, kAXSubroleAttribute) ?? ""
-        if subrole == "AXSecureTextField" { return "密码框（安全输入）" }
+        let pid = app.processIdentifier
+        return await timed(milliseconds: 100) {
+            let appEl = AXUIElementCreateApplication(pid)
+            AXUIElementSetMessagingTimeout(appEl, 0.08)
+            var focusedRef: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(appEl, kAXFocusedUIElementAttribute as CFString, &focusedRef) == .success,
+                  let el = axElement(focusedRef) else { return nil }
+            AXUIElementSetMessagingTimeout(el, 0.05)
+            let role = axString(el, kAXRoleAttribute) ?? ""
+            let subrole = axString(el, kAXSubroleAttribute) ?? ""
+            if subrole == "AXSecureTextField" { return "密码框（安全输入）" }
 
-        let kind: String
-        let isInput: Bool
-        switch role {
-        case "AXSearchField": kind = "搜索框"; isInput = true
-        case "AXTextField", "AXTextArea", "AXComboBox": kind = "输入框"; isInput = true
-        case "AXButton", "AXPopUpButton", "AXMenuButton": kind = "按钮"; isInput = false
-        case "AXTabButton": kind = "标签页"; isInput = false
-        case "AXCheckBox", "AXRadioButton": kind = "选项"; isInput = false
-        default: return nil
-        }
+            let kind: String
+            let isInput: Bool
+            switch role {
+            case "AXSearchField": kind = "搜索框"; isInput = true
+            case "AXTextField", "AXTextArea", "AXComboBox": kind = "输入框"; isInput = true
+            case "AXButton", "AXPopUpButton", "AXMenuButton": kind = "按钮"; isInput = false
+            case "AXTabButton": kind = "标签页"; isInput = false
+            case "AXCheckBox", "AXRadioButton": kind = "选项"; isInput = false
+            default: return nil
+            }
 
-        let name = (axString(el, kAXTitleAttribute) ?? axString(el, kAXPlaceholderValueAttribute)
-                    ?? axString(el, kAXDescriptionAttribute)).map { String($0.prefix(18)) }
-        var detail = name.map { "\(kind)「\($0)」" } ?? kind
-        if isInput {
-            let textCount = axString(el, kAXValueAttribute)?.count ?? 0
-            detail += textCount > 0 ? "（已有\(textCount)字）" : "（空）"
+            let name = (axString(el, kAXTitleAttribute) ?? axString(el, kAXPlaceholderValueAttribute)
+                        ?? axString(el, kAXDescriptionAttribute)).map { String($0.prefix(18)) }
+            var detail = name.map { "\(kind)「\($0)」" } ?? kind
+            if isInput {
+                let textCount = axString(el, kAXValueAttribute)?.count ?? 0
+                detail += textCount > 0 ? "（已有\(textCount)字）" : "（空）"
+            }
+            return detail
         }
-        return detail
     }
 
-    /// Softly snaps a click point onto the exact pixel center of a compact native AX control if present nearby.
-    private static func refineWithAX(at point: CGPoint, app: NSRunningApplication?, on screen: NSScreen) -> CGPoint? {
+    /// Softly snaps a click point onto the exact pixel center of a compact native AX control (off-main, 100ms hard cap).
+    private static func refineWithAX(at point: CGPoint, app: NSRunningApplication?, on screen: NSScreen) async -> CGPoint? {
         guard canControl, let app,
               let primary = NSScreen.screens.first,
               let q = try? quartz(point) else { return nil }
-        let appEl = AXUIElementCreateApplication(app.processIdentifier)
-        AXUIElementSetMessagingTimeout(appEl, 0.08)
-        var hitRef: AXUIElement?
-        guard AXUIElementCopyElementAtPosition(appEl, Float(q.x), Float(q.y), &hitRef) == .success,
-              var el = hitRef else { return nil }
-        AXUIElementSetMessagingTimeout(el, 0.06)
+        let pid = app.processIdentifier
+        let primaryMaxY = primary.frame.maxY
+        let screenFrame = screen.frame
+        return await timed(milliseconds: 100) {
+            let appEl = AXUIElementCreateApplication(pid)
+            AXUIElementSetMessagingTimeout(appEl, 0.06)
+            var hitRef: AXUIElement?
+            guard AXUIElementCopyElementAtPosition(appEl, Float(q.x), Float(q.y), &hitRef) == .success,
+                  var el = hitRef else { return nil }
+            AXUIElementSetMessagingTimeout(el, 0.04)
 
-        let clickableRoles: Set<String> = [
-            "AXButton", "AXCheckBox", "AXRadioButton", "AXPopUpButton",
-            "AXMenuButton", "AXMenuItem", "AXTabButton", "AXLink",
-            "AXDisclosureTriangle", "AXIncrementor"
-        ]
-        var role = axString(el, kAXRoleAttribute) ?? ""
-        if ["AXStaticText", "AXImage"].contains(role) {
-            var parentRef: CFTypeRef?
-            if AXUIElementCopyAttributeValue(el, kAXParentAttribute as CFString, &parentRef) == .success,
-               let parent = axElement(parentRef) {
-                AXUIElementSetMessagingTimeout(parent, 0.06)
-                let parentRole = axString(parent, kAXRoleAttribute) ?? ""
-                if clickableRoles.contains(parentRole) {
-                    el = parent
-                    role = parentRole
+            let clickableRoles: Set<String> = [
+                "AXButton", "AXCheckBox", "AXRadioButton", "AXPopUpButton",
+                "AXMenuButton", "AXMenuItem", "AXTabButton", "AXLink",
+                "AXDisclosureTriangle", "AXIncrementor"
+            ]
+            var role = axString(el, kAXRoleAttribute) ?? ""
+            if ["AXStaticText", "AXImage"].contains(role) {
+                var parentRef: CFTypeRef?
+                if AXUIElementCopyAttributeValue(el, kAXParentAttribute as CFString, &parentRef) == .success,
+                   let parent = axElement(parentRef) {
+                    AXUIElementSetMessagingTimeout(parent, 0.04)
+                    let parentRole = axString(parent, kAXRoleAttribute) ?? ""
+                    if clickableRoles.contains(parentRole) {
+                        el = parent
+                        role = parentRole
+                    }
                 }
             }
+            guard clickableRoles.contains(role), let rect = axRect(el) else { return nil }
+            guard (10...260).contains(rect.width), (10...80).contains(rect.height),
+                  rect.insetBy(dx: -10, dy: -10).contains(q) else { return nil }
+            let cx = rect.midX, cy = rect.midY
+            guard hypot(cx - q.x, cy - q.y) <= 22 else { return nil }
+            let snapped = CGPoint(x: cx, y: primaryMaxY - cy)
+            return screenFrame.contains(snapped) ? snapped : nil
         }
-        guard clickableRoles.contains(role), let rect = axRect(el) else { return nil }
-        guard (10...260).contains(rect.width), (10...80).contains(rect.height),
-              rect.insetBy(dx: -10, dy: -10).contains(q) else { return nil }
-        let cx = rect.midX, cy = rect.midY
-        guard hypot(cx - q.x, cy - q.y) <= 22 else { return nil }
-        let snapped = CGPoint(x: cx, y: primary.frame.maxY - cy)
-        return screen.frame.contains(snapped) ? snapped : nil
     }
 
-    /// Runs Apple Vision OCR only on a small ROI patch around the model's visual coordinate (~20ms on ANE)
-    /// to lock clicks dead-center onto labeled UI elements (including WeChat/Electron where AX is incomplete).
-    nonisolated private static func refineWithOCR(targetText: String, near approx: CGPoint,
-                                                  in image: CGImage, screenFrame: CGRect) async -> CGPoint? {
+    /// Runs Apple Vision OCR only after background warmup completes, on a small ROI patch with a hard 200ms cap.
+    private static func refineWithOCR(targetText: String, near approx: CGPoint,
+                                      in image: CGImage, screenFrame: CGRect) async -> CGPoint? {
+        guard ocrState.withLock({ $0.ready }) else {
+            warmOCR()
+            return nil
+        }
         let needle = targetText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !needle.isEmpty, needle.count <= 40,
               screenFrame.width > 0, screenFrame.height > 0 else { return nil }
@@ -429,8 +519,8 @@ enum Desktop {
 
         let px = ((approx.x - screenFrame.minX) / screenFrame.width) * imgW
         let py = ((screenFrame.maxY - approx.y) / screenFrame.height) * imgH
-        let hw = max(140.0, imgW * 0.14)
-        let hh = max(90.0, imgH * 0.14)
+        let hw = max(120.0, imgW * 0.11)
+        let hh = max(75.0, imgH * 0.11)
         let x0 = floor(max(0, px - hw))
         let y0 = floor(max(0, py - hh))
         let x1 = ceil(min(imgW, px + hw))
@@ -439,7 +529,7 @@ enum Desktop {
         guard cropRect.width >= 16, cropRect.height >= 16,
               let cropped = image.cropping(to: cropRect) else { return nil }
 
-        return await Task.detached(priority: .userInitiated) {
+        return await timed(milliseconds: 200) {
             let request = VNRecognizeTextRequest()
             request.recognitionLevel = .accurate
             request.recognitionLanguages = ["zh-Hans", "en-US"]
@@ -484,7 +574,7 @@ enum Desktop {
                 }
             }
             return best?.point
-        }.value
+        }
     }
 
     static func refinedLocation(for step: Step, app: NSRunningApplication?,
@@ -496,7 +586,7 @@ enum Desktop {
             return ocrPoint
         }
         if [.click, .doubleClick, .rightClick].contains(step.action),
-           let axPoint = refineWithAX(at: base, app: app, on: screen) {
+           let axPoint = await refineWithAX(at: base, app: app, on: screen) {
             return axPoint
         }
         return base
