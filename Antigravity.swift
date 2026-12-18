@@ -18,7 +18,7 @@ struct Step: Decodable {
     var label: String { text ?? "" }
     let x, y, w, h, x2, y2, dy: Double?
     let value, key, bundle, site, targetText: String?
-    let confirm, openOnly: Bool?
+    let confirm, openOnly, actionOnly: Bool?
     let steps: [Step]?
 
     static let batchAllowed: Set<Action> = [
@@ -42,12 +42,31 @@ struct Step: Decodable {
             throw invalid
         }
         if step.action == .batch {
-            guard let substeps = step.steps, !substeps.isEmpty, substeps.count <= 6,
-                  substeps.allSatisfy({ batchAllowed.contains($0.action) && !$0.label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else {
+            guard let substeps = step.steps, let first = substeps.first, substeps.count <= 6,
+                  substeps.allSatisfy({ !$0.label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else {
+                throw invalid
+            }
+            if first.action == .open {
+                // A window switch invalidates every coordinate from the previous frame.
+                let keys = substeps.dropFirst()
+                guard first.bundle != nil, first.site == nil, first.openOnly != true,
+                      keys.first?.action == .key, let shortcut = keys.first?.key?.lowercased(),
+                      ["cmd+f", "cmd+l", "cmd+n", "cmd+t"].contains(shortcut),
+                      keys.allSatisfy({ $0.action == .key || $0.action == .type }) else { throw invalid }
+            } else if !substeps.allSatisfy({ batchAllowed.contains($0.action) }) {
                 throw invalid
             }
         }
         return step
+    }
+
+    // Only raw input requests can finish on dispatch. Outcomes still require a new observation.
+    var finishesOnInput: Bool {
+        guard actionOnly == true, !needsConfirmation else { return false }
+        if action == .batch, let steps {
+            return !steps.contains { $0.action == .wait || $0.needsConfirmation }
+        }
+        return Self.batchAllowed.contains(action) && action != .wait
     }
 
     var needsConfirmation: Bool {
@@ -63,6 +82,7 @@ struct Step: Decodable {
         case .batch:
             guard let a = steps, let b = other.steps, a.count == b.count else { return false }
             return zip(a, b).allSatisfy { $0.repeats($1) }
+        case .open: return bundle == other.bundle && site == other.site
         case .type: return value == other.value
         case .key: return key?.lowercased() == other.key?.lowercased()
         default:
@@ -179,7 +199,14 @@ final class Antigravity {
     private var sessionDirty = false
     private var reply = ""
     private var lastStreamed = ""
-    private var onPartialAnswer: ((String) -> Void)?
+    private var previewTask: Task<Void, Never>?
+    private var onPartialAnswer: ((String) -> Void)? {
+        didSet {
+            previewTask?.cancel()
+            previewTask = nil
+            lastStreamed = ""
+        }
+    }
 
     private var directory: URL { Bundle.main.resourceURL! }
 
@@ -194,7 +221,6 @@ final class Antigravity {
         }
         onPartialAnswer = nil
         reply = ""
-        lastStreamed = ""
 
         // If the current or in-flight session has never been prompted, keep it warm instead of discarding it.
         if !sessionDirty {
@@ -231,7 +257,6 @@ final class Antigravity {
         sessionDirty = false
         onPartialAnswer = nil
         reply = ""
-        lastStreamed = ""
         failAllPending(with: error)
     }
 
@@ -428,6 +453,12 @@ final class Antigravity {
         return try await sendRequest(id: id, packet: packet, timeoutSeconds: timeoutSeconds)
     }
 
+    private func publishPreview() {
+        guard let onPartialAnswer, let partial = Step.partialAnswer(from: reply), partial != lastStreamed else { return }
+        lastStreamed = partial
+        onPartialAnswer(partial)
+    }
+
     private func handle(_ event: InboundEvent, from source: Process) {
         guard source === process else { return }
         switch event {
@@ -445,9 +476,17 @@ final class Antigravity {
             guard let activePromptID, pending[activePromptID] != nil,
                   sid == nil || sid == activeSessionID else { return }
             reply += text
-            if let onPartialAnswer, let partial = Step.partialAnswer(from: reply), partial != lastStreamed {
-                lastStreamed = partial
-                onPartialAnswer(partial)
+            // Show the first words immediately, then parse and lay out bursts together.
+            guard onPartialAnswer != nil, previewTask == nil else { return }
+            if lastStreamed.isEmpty {
+                publishPreview()
+            } else {
+                previewTask = Task { [weak self] in
+                    try? await Task.sleep(for: .milliseconds(32))
+                    guard !Task.isCancelled, let self else { return }
+                    self.previewTask = nil
+                    self.publishPreview()
+                }
             }
         case .response(let id, let result):
             guard let entry = pending.removeValue(forKey: id) else { return }
@@ -549,7 +588,6 @@ final class Antigravity {
         sessionDirty = true
         activePromptID = reqID
         reply = ""
-        lastStreamed = ""
         self.onPartialAnswer = onPartialAnswer
         defer {
             if activePromptID == reqID {

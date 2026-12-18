@@ -38,7 +38,6 @@ struct Pointer: View {
         .frame(width: size, height: size)
         .scaleEffect(1 + 0.13 * CGFloat(level))
         .shadow(color: .blue.opacity(0.23), radius: 3, y: 1)
-        .animation(.easeOut(duration: 0.11), value: level)
         .accessibilityHidden(true)
     }
 }
@@ -58,9 +57,6 @@ struct MarkOverlay: View {
 
 private struct GlideOverlay: View {
     let model: GlideModel
-    private static let trailLifetime: CFTimeInterval = 0.19
-    private static let rippleLifetime: CFTimeInterval = 0.30
-    private static let fadeDuration: CFTimeInterval = 0.22
 
     private static func ribbonPath(points: [(point: CGPoint, life: Double)], maxHalfWidth: CGFloat) -> Path? {
         guard points.count >= 2 else { return nil }
@@ -95,18 +91,18 @@ private struct GlideOverlay: View {
     var body: some View {
         TimelineView(.animation) { _ in
             let now = CACurrentMediaTime()
-            let pointerAlpha = model.fadeStart.map { max(0, 1 - (now - $0) / Self.fadeDuration) } ?? 1
+            let pointerAlpha = model.fadeStart.map { min(1, max(0, 1 - (now - $0) / GlideModel.fadeDuration)) } ?? 1
             let pressed = now < model.pressedUntil
 
             ZStack(alignment: .topLeading) {
-                Canvas { context, _ in
+                Canvas { [trail = model.trail, ripples = model.ripples] context, _ in
                     // Tapered glowing comet ribbon (seam-free)
                     var live: [(point: CGPoint, life: Double)] = []
-                    live.reserveCapacity(model.trail.count)
-                    for sample in model.trail {
+                    live.reserveCapacity(trail.count)
+                    for sample in trail {
                         let age = now - sample.time
-                        guard age >= 0, age < Self.trailLifetime else { continue }
-                        let life = 1 - age / Self.trailLifetime
+                        guard age >= 0, age < TrailSample.lifetime else { continue }
+                        let life = 1 - age / TrailSample.lifetime
                         if let prev = live.last, hypot(sample.point.x - prev.point.x, sample.point.y - prev.point.y) < 0.8 {
                             live[live.count - 1] = (sample.point, life)
                         } else {
@@ -147,10 +143,10 @@ private struct GlideOverlay: View {
                     }
 
                     // Click / scroll ripples
-                    for ripple in model.ripples {
+                    for ripple in ripples {
                         let age = now - ripple.time
-                        guard age >= 0, age < Self.rippleLifetime else { continue }
-                        let p = age / Self.rippleLifetime
+                        guard age >= 0, age < ClickRipple.lifetime else { continue }
+                        let p = age / ClickRipple.lifetime
                         let ease = 1 - pow(1 - p, 2.5)
                         let fade = (1 - p) * (1 - p)
                         switch ripple.kind {
@@ -186,12 +182,12 @@ private struct GlideOverlay: View {
                 if pointerAlpha > 0.01 {
                     Pointer(size: 36, level: Float(model.speed * 0.8))
                         .scaleEffect(pressed ? 0.84 : 1.0)
+                        .animation(.easeOut(duration: 0.08), value: pressed)
                         .opacity(pointerAlpha)
                         .position(x: model.cursor.x + 14, y: model.cursor.y + 14)
-                        .animation(.easeOut(duration: 0.08), value: pressed)
                 }
             }
-            .frame(width: model.screen.width, height: model.screen.height)
+            .frame(width: model.frame.width, height: model.frame.height)
         }
     }
 }
@@ -249,6 +245,7 @@ final class FloatingPanel: NSPanel {
         isReleasedWhenClosed = false
         level = overlay ? .popUpMenu : .statusBar
         hasShadow = !overlay
+        if overlay { animationBehavior = .none }
         hidesOnDeactivate = false
         isFloatingPanel = true
         ignoresMouseEvents = overlay
@@ -322,6 +319,7 @@ private struct CompactPointer: View {
     let app: Qingyu
     var body: some View {
         Pointer(size: 39, level: app.level)
+            .animation(.easeOut(duration: 0.11), value: app.level)
     }
 }
 
@@ -397,12 +395,17 @@ struct Bar: View {
     var body: some View {
         VStack(spacing: 6) {
             if app.compact {
+                let label = app.running ? app.status : "正在听"
                 VStack(spacing: -3) {
                     CompactPointer(app: app)
                         .overlay(dragArea)
                     HStack(spacing: 9) {
-                        Button(app.running ? app.status : "正在听") { app.focus() }
-                            .lineLimit(1).frame(maxWidth: 230).fixedSize()
+                        Button { app.focus() } label: {
+                            Text(label).lineLimit(1)
+                                .contentTransition(.opacity)
+                                .animation(.easeOut(duration: 0.12), value: label)
+                                .frame(minWidth: app.running ? 91 : nil, maxWidth: 230).fixedSize()
+                        }
                         stopButton
                     }
                     .font(.system(size: 13, weight: .medium))

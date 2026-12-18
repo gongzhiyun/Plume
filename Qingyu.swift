@@ -12,25 +12,59 @@ struct MarkModel {
 }
 
 struct TrailSample {
+    static let lifetime: CFTimeInterval = 0.19
     let point: CGPoint
     let time: CFTimeInterval
 }
 
 struct ClickRipple {
+    static let lifetime: CFTimeInterval = 0.30
     enum Kind { case click, rightClick, scroll }
     let center: CGPoint
     let time: CFTimeInterval
     let kind: Kind
 }
 
-struct GlideModel {
-    let screen: CGSize
-    var cursor: CGPoint
+// TimelineView samples this in place. Only mounting or removing the overlay
+// needs to invalidate the parent SwiftUI view.
+@MainActor
+final class GlideModel {
+    static let fadeDuration: CFTimeInterval = 0.22
+    let frame: CGRect
+    var cursor = CGPoint.zero
     var speed: Double = 0
     var trail: [TrailSample] = []
     var ripples: [ClickRipple] = []
     var pressedUntil: CFTimeInterval = 0
     var fadeStart: CFTimeInterval?
+
+    init(frame: CGRect) {
+        self.frame = frame
+    }
+
+    func update(_ feedback: Desktop.PointerFeedback) {
+        func local(_ point: CGPoint) -> CGPoint {
+            CGPoint(x: point.x - frame.minX, y: frame.maxY - point.y)
+        }
+        let now = CACurrentMediaTime()
+        switch feedback {
+        case .move(let point, let velocity):
+            cursor = local(point)
+            speed = velocity
+            trail.append(TrailSample(point: cursor, time: now))
+            trail.removeAll { now - $0.time >= TrailSample.lifetime }
+        case .click(let point, let right):
+            cursor = local(point)
+            speed = 0
+            pressedUntil = now + 0.085
+            ripples.append(ClickRipple(center: cursor, time: now, kind: right ? .rightClick : .click))
+        case .scroll(let point):
+            cursor = local(point)
+            speed = 0
+            ripples.append(ClickRipple(center: cursor, time: now, kind: .scroll))
+        }
+        ripples.removeAll { now - $0.time >= ClickRipple.lifetime }
+    }
 }
 
 @MainActor
@@ -639,61 +673,25 @@ final class Qingyu: NSObject, NSApplicationDelegate, NSWindowDelegate {
         showOverlay(on: screen)
     }
 
-    private func updateGlide(_ feedback: Desktop.PointerFeedback, on screen: NSScreen) {
+    private func beginGlide(on screen: NSScreen) -> GlideModel {
         overlayFadeTask?.cancel()
         overlayFadeTask = nil
-        overlayState.model = nil
-        let frame = screen.frame
-        func local(_ point: CGPoint) -> CGPoint {
-            CGPoint(x: point.x - frame.minX, y: frame.maxY - point.y)
+        if let glide = overlayState.glide, glide.frame == screen.frame {
+            glide.fadeStart = nil
+            return glide
         }
-        let now = CACurrentMediaTime()
-        var glide: GlideModel
-        if let existing = overlayState.glide, existing.screen == frame.size {
-            glide = existing
-        } else {
-            glide = GlideModel(screen: frame.size, cursor: .zero)
-        }
-        glide.fadeStart = nil
-        switch feedback {
-        case .move(let point, let speed):
-            let p = local(point)
-            glide.cursor = p
-            glide.speed = speed
-            glide.trail.append(TrailSample(point: p, time: now))
-            glide.trail.removeAll { now - $0.time > 0.24 }
-            if glide.trail.count > 40 {
-                glide.trail.removeFirst(glide.trail.count - 40)
-            }
-        case .click(let point, let right):
-            let p = local(point)
-            glide.cursor = p
-            glide.speed = 0
-            glide.pressedUntil = now + 0.085
-            glide.ripples.append(ClickRipple(center: p, time: now, kind: right ? .rightClick : .click))
-            glide.ripples.removeAll { now - $0.time > 0.35 }
-        case .scroll(let point):
-            let p = local(point)
-            glide.cursor = p
-            glide.speed = 0
-            glide.ripples.append(ClickRipple(center: p, time: now, kind: .scroll))
-            glide.ripples.removeAll { now - $0.time > 0.35 }
-        }
+        let glide = GlideModel(frame: screen.frame)
         overlayState.glide = glide
         showOverlay(on: screen)
+        return glide
     }
 
-    private func finishGlideOverlay() {
-        guard var glide = overlayState.glide else {
-            hideOverlay()
-            return
-        }
-        glide.fadeStart = CACurrentMediaTime()
-        glide.speed = 0
-        overlayState.glide = glide
-        overlayFadeTask?.cancel()
+    private func finishGlideOverlay(_ glide: GlideModel) {
+        // Keep the pointer visible through a click and the gap before the next move.
+        let hold = 0.10
+        glide.fadeStart = CACurrentMediaTime() + hold
         overlayFadeTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(320))
+            try? await Task.sleep(for: .seconds(hold + GlideModel.fadeDuration))
             guard !Task.isCancelled, let self else { return }
             self.overlayState.glide = nil
             if self.overlayState.model == nil {
@@ -710,7 +708,39 @@ final class Qingyu: NSObject, NSApplicationDelegate, NSWindowDelegate {
         status = site.map { "已在 \(name) 打开 \($0)" } ?? "已打开\(name)"
     }
 
+    private func checkControl(_ app: NSRunningApplication, epoch: Int) throws {
+        try Task.checkCancellation()
+        if epoch != userActivity || activeField { throw Notice("检测到手动操作，已停止。") }
+        try Desktop.checkTarget(app)
+    }
+
+    // Only literal input with an unambiguous destination can bypass visual planning.
+    private func directInput(_ request: String) async throws -> Bool {
+        guard sharing, !activeField, let app = NSWorkspace.shared.frontmostApplication else { return false }
+        let epoch = userActivity
+        if let match = request.wholeMatch(of: #/(?i)请?(?:帮我)?按(?:下|一下)?\s*(cmd\+[aflnt0+\-]|(?:shift\+)?tab|left|right|up|down|home|end|pageup|pagedown)[。！!]?/#) {
+            let key = String(match.1).lowercased()
+            guard Desktop.canControl, Desktop.canSee else { return false }
+            try checkControl(app, epoch: epoch)
+            try Desktop.key(key)
+            status = "已按下 \(key)"
+            return true
+        }
+        guard let match = request.wholeMatch(of: #/请?(?:帮我)?输入\s*(?:“([^“”]+)”|「([^「」]+)」|"([^"]+)")[。！!]?/#),
+              let text = match.1 ?? match.2 ?? match.3,
+              text.rangeOfCharacter(from: .controlCharacters) == nil,
+              Desktop.canControl, Desktop.canSee else { return false }
+        try checkControl(app, epoch: epoch)
+        let ready = try await Desktop.waitForInput(in: app, limit: .milliseconds(80))
+        try checkControl(app, epoch: epoch)
+        guard ready else { return false }
+        try await Desktop.type(String(text)) { try self.checkControl(app, epoch: epoch) }
+        status = "已输入文字"
+        return true
+    }
+
     private func perform(_ request: String, audio: Data?) async throws -> Bool {
+        if audio == nil, try await directInput(request) { return true }
         if audio == nil, let site = Desktop.chromeSite(for: request) {
             try await openApp(Desktop.chromeBundle, site: site)
             return true
@@ -723,31 +753,42 @@ final class Qingyu: NSObject, NSApplicationDelegate, NSWindowDelegate {
         var screenChanges = 0
         var acted = false
         var lastAction: (step: Step, preview: [UInt8], app: NSRunningApplication, screen: NSScreen, stalled: Int)?
-        for index in 0..<18 {
+        rounds: for index in 0..<18 {
             try Task.checkCancellation()
             let previous = lastAction
             lastAction = nil
+            if let previous {
+                // Let the last action settle before taking the next screenshot.
+                // A batch ending with a key or an explicit wait needs no extra click delay.
+                let step = previous.step
+                let action = step.action == .batch ? step.steps?.last?.action : step.action
+                switch action {
+                case .wait: break
+                case .scroll: try await Task.sleep(for: .milliseconds(40))
+                case .type, .key: try await Task.sleep(for: .milliseconds(60))
+                default: try await Task.sleep(for: .milliseconds(120))
+                }
+            }
             streamingAnswer = false
             var epoch = userActivity
             let app = NSWorkspace.shared.frontmostApplication
             status = sharing ? "正在看屏幕" : "正在思考"
             let display = sharing ? try Desktop.workScreen(for: app, fallback: screen) : nil
             let frame: ScreenFrame?
+            let focusLine: String
             if let display {
-                frame = try await Desktop.capture(display, app: app)
+                let capture = try await Desktop.capture(display, app: app)
+                frame = capture.frame
+                focusLine = capture.focus.map { "\n当前焦点：\($0)" } ?? ""
             } else {
                 frame = nil
-            }
-            try Task.checkCancellation()
-            let focusLine: String
-            if sharing, let summary = await Desktop.focusSummary(for: app) {
-                focusLine = "\n当前焦点：\(summary)"
-            } else {
                 focusLine = ""
             }
+            try Task.checkCancellation()
             let context = sharing
                 ? "附当前截图。前台应用：\(app?.localizedName ?? "")（\(app?.bundleIdentifier ?? "")）\(focusLine)"
                 : "此次没有截图，屏幕共享已关闭。"
+            let observedAt = ContinuousClock.now
             let step = try await agent.ask(message + "\n" + context, audio: index == 0 ? audio : nil, screen: frame?.jpeg) { [weak self] partial in
                 guard let self, self.running else { return }
                 if !self.streamingAnswer { self.streamingAnswer = true }
@@ -783,7 +824,8 @@ final class Qingyu: NSObject, NSApplicationDelegate, NSWindowDelegate {
             case .wait:
                 streamingAnswer = false
                 status = step.label
-                try await Task.sleep(for: .seconds(1))
+                // The page was already loading while the model examined this frame.
+                try await Task.sleep(until: observedAt + .seconds(1), clock: .continuous)
                 message = "已等候，请核对画面。"
                 continue
             default:
@@ -818,101 +860,88 @@ final class Qingyu: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 stalled = previous.stalled + 1
                 if stalled >= 2 { throw Notice("已尝试两次，画面没有变化，请检查目标。") }
             }
-            try Desktop.checkTarget(app)
-            if step.action == .batch, let substeps = step.steps {
-                if step.confirm == true {
-                    try await askUser(.confirm, "确认执行「\(step.label)」？")
-                    epoch = userActivity
-                }
-                var completed: [String] = []
-                var interrupted = false
-                var screenChanged = false
-                for (subIndex, sub) in substeps.enumerated() {
-                    try Task.checkCancellation()
-                    if epoch != userActivity || app != NSWorkspace.shared.frontmostApplication || activeField {
-                        try await askUser(.resume, "你已接手，自动操作已暂停。")
-                        interrupted = true
-                        break
-                    }
-                    try Desktop.checkTarget(app)
-                    if sub.needsConfirmation {
-                        if [.click, .doubleClick, .rightClick, .drag, .scroll].contains(sub.action) {
-                            let p = try await Desktop.refinedLocation(for: sub, app: app, frame: frame, on: display)
-                            mark(sub, point: p, on: display)
-                        }
-                        try await askUser(.confirm, "确认执行「\(sub.label)」？")
-                        epoch = userActivity
-                    }
-                    status = sub.label
-                    if sub.action == .wait {
-                        try await Task.sleep(for: .milliseconds(700))
-                        completed.append(sub.label)
-                        continue
-                    }
-                    guard try await execute(sub, app: app, epoch: epoch, on: display, frame: frame) else {
-                        screenChanged = true
-                        break
-                    }
-                    acted = true
-                    completed.append(sub.label)
-                    if subIndex + 1 < substeps.count {
-                        let nextAction = substeps[subIndex + 1].action
-                        let gapMs: Int
-                        switch sub.action {
-                        case .click, .doubleClick, .rightClick:
-                            gapMs = (nextAction == .type || nextAction == .key) ? 120 : 80
-                        case .type: gapMs = 60
-                        case .key: gapMs = 80
-                        default: gapMs = 150
-                        }
-                        try await Task.sleep(for: .milliseconds(gapMs))
-                    }
-                }
-                if interrupted {
-                    let done = completed.isEmpty ? "" : "此前已完成：\(completed.joined(separator: " → "))。"
-                    message = "用户刚才手动操作过，\(done)请重新核对画面后继续。"
-                    continue
-                }
-                if screenChanged {
-                    screenChanges += 1
-                    if screenChanges >= 2 {
-                        try await askUser(.resume, "目标窗口正在切换屏幕，请等窗口稳定后继续。")
-                        screenChanges = 0
-                    }
-                    let done = completed.isEmpty ? "刚才的操作尚未执行。" : "此前已完成：\(completed.joined(separator: " → "))。"
-                    message = "\(done)窗口位置已变化，请根据最新截图重新定位，继续原任务。"
-                    continue
-                }
-                screenChanges = 0
-                lastAction = (step, frame.preview, app, display, stalled)
-                try await Task.sleep(for: .milliseconds(220))
-                message = "本地已连续执行 \(completed.count) 步（\(completed.joined(separator: " → "))）。请检查最新画面，完成后回答用户。"
-                continue
-            }
-            if step.needsConfirmation {
-                if [.click, .doubleClick, .rightClick, .drag, .scroll].contains(step.action) {
-                    let p = try await Desktop.refinedLocation(for: step, app: app, frame: frame, on: display)
-                    mark(step, point: p, on: display)
-                }
+            // A single action and a batch share the same interruption, target and confirmation checks.
+            let inputs = step.action == .batch ? step.steps! : [step]
+            let opensApp = inputs.first?.action == .open
+            var target = app
+            var targetScreen = display
+            if step.action == .batch, step.needsConfirmation,
+               step.confirm == true || !inputs.contains(where: \.needsConfirmation) {
                 try await askUser(.confirm, "确认执行「\(step.label)」？")
                 epoch = userActivity
             }
-            status = step.label
-            guard try await execute(step, app: app, epoch: epoch, on: display, frame: frame) else {
-                screenChanges += 1
-                if screenChanges >= 2 {
-                    try await askUser(.resume, "目标窗口正在切换屏幕，请等窗口稳定后继续。")
-                    screenChanges = 0
+            var completed: [String] = []
+            for (position, input) in inputs.enumerated() {
+                try Task.checkCancellation()
+                if epoch != userActivity || target != NSWorkspace.shared.frontmostApplication || activeField {
+                    try await askUser(.resume, "你已接手，自动操作已暂停。")
+                    message = "用户刚才手动操作过。此前已执行 \(completed.joined(separator: " → "))。请重新核对画面后继续。"
+                    continue rounds
                 }
-                message = "刚才的操作尚未执行。窗口位置已变化，请根据最新截图重新定位，继续原任务。"
-                continue
+                if input.action != .open { try Desktop.checkTarget(target) }
+                if input.needsConfirmation {
+                    if [.click, .doubleClick, .rightClick, .drag, .scroll].contains(input.action) {
+                        let p = try await Desktop.refinedLocation(for: input, app: target, frame: frame, on: targetScreen)
+                        try Task.checkCancellation()
+                        mark(input, point: p, on: targetScreen)
+                    }
+                    try await askUser(.confirm, "确认执行「\(input.label)」？")
+                    epoch = userActivity
+                }
+                status = input.label
+                switch input.action {
+                case .open:
+                    // Step.parse permits only keyboard input after this switch.
+                    let bundle = input.bundle!
+                    try await openApp(bundle)
+                    target = try await Desktop.waitForFrontmost(bundle)
+                    targetScreen = try Desktop.workScreen(for: target, fallback: display)
+                    acted = true
+                case .wait:
+                    try await Task.sleep(for: .milliseconds(700))
+                default:
+                    guard try await execute(input, app: target, epoch: epoch, on: targetScreen,
+                                            frame: opensApp ? nil : frame) else {
+                        screenChanges += 1
+                        if screenChanges >= 2 {
+                            try await askUser(.resume, "目标窗口正在切换屏幕，请等窗口稳定后继续。")
+                            screenChanges = 0
+                        }
+                        let done = completed.isEmpty ? "刚才的操作尚未执行。" : "此前已完成：\(completed.joined(separator: " → "))。"
+                        message = "\(done)窗口位置已变化，请根据最新截图重新定位，继续原任务。"
+                        continue rounds
+                    }
+                    acted = true
+                }
+                completed.append(input.label)
+                guard position + 1 < inputs.count, input.action != .wait, input.action != .open else { continue }
+                let next = inputs[position + 1].action
+                if next == .wait { continue }
+                if next == .type && input.action != .type {
+                    let ready = try await Desktop.waitForInput(in: target, limit: .milliseconds(opensApp ? 300 : 120))
+                    try checkControl(target, epoch: epoch)
+                    if opensApp && !ready {
+                        message = "已执行 \(completed.joined(separator: " → "))，尚未确认输入焦点，未输入文字。请根据新画面继续。"
+                        continue rounds
+                    }
+                } else {
+                    let delay: Int
+                    switch input.action {
+                    case .type: delay = 30
+                    case .key, .scroll: delay = 45
+                    case .drag: delay = 90
+                    default: delay = next == .key ? 80 : 45
+                    }
+                    try await Task.sleep(for: .milliseconds(delay))
+                }
             }
-            acted = true
             screenChanges = 0
+            if step.finishesOnInput {
+                status = "已执行「\(step.label)」"
+                return true
+            }
             lastAction = (step, frame.preview, app, display, stalled)
-            let settleMs = (step.action == .type || step.action == .key) ? 90 : 220
-            try await Task.sleep(for: .milliseconds(settleMs))
-            message = "本地已执行 \(step.action.rawValue)（\(step.label)）。请检查最新画面，完成后回答用户。"
+            message = "本地已执行 \(completed.joined(separator: " → "))。请检查最新画面，完成后回答用户。"
         }
         throw Notice("已暂停长任务。需要继续时，请告诉我。")
     }
@@ -921,15 +950,13 @@ final class Qingyu: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func execute(_ step: Step, app: NSRunningApplication, epoch: Int,
                          on display: NSScreen, frame: ScreenFrame?) async throws -> Bool {
         func check() throws {
-            try Task.checkCancellation()
-            if epoch != userActivity || activeField { throw Notice("检测到手动操作，已停止。") }
-            try Desktop.checkTarget(app)
+            try checkControl(app, epoch: epoch)
         }
 
         defer {
             panel.ignoresMouseEvents = false
         }
-        hideOverlay()
+        if overlayState.model != nil { hideOverlay() }
         try check()
         let current = try Desktop.workScreen(for: app, fallback: display)
         guard current.displayID == display.displayID else { return false }
@@ -943,15 +970,14 @@ final class Qingyu: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let p = try await Desktop.refinedLocation(for: step, app: app, frame: frame, on: display)
             try check()
             panel.ignoresMouseEvents = true
+            let glide = beginGlide(on: display)
             do {
-                try await Desktop.pointer(step, at: p, on: display, check: check) { feedback in
-                    self.updateGlide(feedback, on: display)
-                }
+                try await Desktop.pointer(step, at: p, on: display, check: check, onFeedback: glide.update)
             } catch {
                 hideOverlay()
                 throw error
             }
-            finishGlideOverlay()
+            finishGlideOverlay(glide)
         }
         return true
     }

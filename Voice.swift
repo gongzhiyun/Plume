@@ -152,7 +152,7 @@ private final class Processor: @unchecked Sendable {
     private static let sampleRate = 16000.0
     private static let preRollMax = 5600       // 0.35s leading context
     private static let maxSamples = 16000 * 45 // 45s safety cap
-    private static let hangoverSeconds = 0.65
+    private static let hangoverSeconds = 0.50
     private static let keepTailSamples = 2400  // 0.15s trailing context
 
     private let lock = OSAllocatedUnfairLock()

@@ -17,8 +17,8 @@ Built in pure SwiftUI + AppKit with **zero third-party dependencies** and ~2,000
 
 - **Native Liquid Glass Floating Bar** — A non-activating `NSPanel` that floats above all Spaces and full-screen apps without stealing focus, folds into a compact pill while working or listening, and remembers its relative screen anchor across displays.
 - **Multimodal Input (Text, Voice & Screen)** — Type naturally, toggle hands-free continuous voice (`⌘D`) with in-memory 16 kHz PCM WAV streaming (zero temp files, 0.35s pre-roll ring buffer, adaptive VAD endpointing, automatic Bluetooth route recovery), and share the active window's display on demand via `ScreenCaptureKit`.
-- **Skydive-Style Cursor Glide & Visual Overlays** — Smooth curved quadratic-Bezier cursor gliding (~120Hz `easeOutCubic`), a seam-free tapered cyan comet ribbon, animated petal pointer, and expanding click / double-click / right-click / scroll ripples rendered via `TimelineView` + `Canvas`. Also supports non-intrusive visual guidance (`point`, `circle`, and floating glass `note` callouts) without clicking.
-- **Fast Persistent ACP & Hybrid Precision Engine** — Keeps a warm sandboxed `agy acp` subprocess alive for ~25ms session resets (vs. ~2.8s cold start), streams partial answers live, short-circuits unambiguous app/Chrome homepage launch commands locally (with Simplified Chinese localized app-name indexing even on English macOS), supports **multi-step deterministic action batching (`batch`)** to cut LLM round-trips by 3×–4×, attaches lightweight **Accessibility (AX) focus context + click-center snapping**, and runs ~20ms ROI-cropped **Apple Vision OCR** when `targetText` is supplied to nail labeled controls dead-center even in WeChat or Electron apps.
+- **Skydive-Style Cursor Glide & Visual Overlays** — Cursor glides, drags, and pixel scrolling ease in and out in sync with the target display via `CADisplayLink`. The cursor follows a gentle quadratic Bézier curve. `TimelineView` and `Canvas` render a tapered cyan trail, an animated petal pointer, and click and scroll ripples that fade smoothly between steps. Visual guidance (`point`, `circle`, and floating glass `note` callouts) works without clicking.
+- **Faster desktop actions** — Plume keeps a sandboxed `agy acp` process warm. It handles explicit app launches and Chrome homepage requests locally. With screen sharing and control enabled, it can also handle explicit navigation shortcuts and quoted text for a focused input field locally. The model receives a JPEG up to 1152 pixels on the long edge. Plume keeps the larger capture for local Vision OCR and uses Accessibility (AX) to check focus and align clicks.
 - **Auto-Dismissing Result Bubbles** — Action completions, short notices, and Q&A replies fade away automatically based on reading length, pause while hovered so you can read or copy text, and can be dismissed anytime via `×` or `Esc`.
 - **Privacy & Safety First** — Password managers are excluded from screen capture; terminals, script tools, password managers, System Settings automation, and secure input fields are strictly blocked; screen content is treated as untrusted data; irreversible high-risk actions require confirmation; manual clicks/scrolls/keys yield immediately, and double-tapping `Esc` stops everything instantly.
 
@@ -110,9 +110,11 @@ The bundled agent instruction ([qingyu-bar.md](qingyu-bar.md)) constrains the mo
 | `scroll` | Smooth glide to target + pixel-smooth vertical scrolling (`dy`) |
 | `type` | Chunked Unicode text input into the currently focused field |
 | `key` | Whitelisted macOS shortcuts (`cmd+a/c/v/x/z/s/f/l/t/n/w/+/-/0`, `cmd+shift+z`, arrows, `return`, `tab`, `escape`, `delete`, etc.) |
-| `batch` | Execute 2–5 deterministic sequential sub-steps (`steps`) in a single model round-trip (e.g. click input → type → press Return) with chained cursor glides |
-| `wait` | Wait 1s when the UI is visibly loading, then re-check |
+| `batch` | Plan up to six actions in one turn. After an initial `open`, only keyboard steps are allowed. Plume checks the active app and waits for a text field before typing. |
+| `wait` | Recheck loading screens at least one second after the previous observation, including model response time. |
 | `screen` | Ask the user to enable screen sharing when visual context is needed |
+
+For requests that only ask for input events, `"actionOnly": true` on the outer action ends the turn after dispatch. Tasks that require a result or confirmation still use a fresh screen observation.
 
 ---
 

@@ -1,4 +1,5 @@
 import AppKit
+import QuartzCore
 import ScreenCaptureKit
 import Carbon.HIToolbox
 import ImageIO
@@ -105,7 +106,11 @@ private actor ScreenCaptureCache {
         guard let dest = CGImageDestinationCreateWithData(output, UTType.jpeg.identifier as CFString, 1, nil) else {
             throw Notice("这次没能读取画面，请再试一次。")
         }
-        CGImageDestinationAddImage(dest, image, [kCGImageDestinationLossyCompressionQuality: 0.78] as CFDictionary)
+        // Keep the original pixels for local OCR. Only resize the model's copy.
+        CGImageDestinationAddImage(dest, image, [
+            kCGImageDestinationImageMaxPixelSize: 1152,
+            kCGImageDestinationLossyCompressionQuality: 0.78
+        ] as CFDictionary)
         guard CGImageDestinationFinalize(dest) else {
             throw Notice("这次没能读取画面，请再试一次。")
         }
@@ -366,7 +371,7 @@ enum Desktop {
         return primary
     }
 
-    static func capture(_ screen: NSScreen, app: NSRunningApplication?) async throws -> ScreenFrame {
+    static func capture(_ screen: NSScreen, app: NSRunningApplication?) async throws -> (frame: ScreenFrame, focus: String?) {
         func checkPrivacy() throws {
             try Task.checkCancellation()
             guard let app, app == NSWorkspace.shared.frontmostApplication else {
@@ -379,9 +384,11 @@ enum Desktop {
         }
         try checkPrivacy()
         guard let id = screen.displayID else { throw Notice("屏幕已切换，请重新唤起轻羽。") }
+        async let focus = focusSummary(for: app)
         let frame = try await captureCache.capture(displayID: id)
+        let summary = await focus
         try checkPrivacy()
-        return frame
+        return (frame, summary)
     }
 
     static func location(x: Double?, y: Double?, on screen: NSScreen) throws -> CGPoint {
@@ -421,19 +428,42 @@ enum Desktop {
         return (ref as! AXUIElement)
     }
 
+    nonisolated private static func focusedElement(_ pid: pid_t) -> AXUIElement? {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.08)
+        var ref: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(app, kAXFocusedUIElementAttribute as CFString, &ref) == .success,
+              let element = axElement(ref) else { return nil }
+        AXUIElementSetMessagingTimeout(element, 0.05)
+        return element
+    }
+
+    // Only check the field's role here. Its contents are not needed for dispatch.
+    static func waitForInput(in app: NSRunningApplication, limit: Duration) async throws -> Bool {
+        let deadline = ContinuousClock.now + limit
+        let pid = app.processIdentifier
+        repeat {
+            try await Task.sleep(for: .milliseconds(25))
+            try checkTarget(app)
+            let ready = await timed(milliseconds: 50) {
+                guard let element = focusedElement(pid),
+                      let role = axString(element, kAXRoleAttribute) else { return false }
+                return ["AXSearchField", "AXTextField", "AXTextArea", "AXComboBox"].contains(role)
+                    && axString(element, kAXSubroleAttribute) != "AXSecureTextField"
+            }
+            if ready == true { return true }
+        } while ContinuousClock.now < deadline
+        return false
+    }
+
     /// Reads only the focused UI element off-main with a hard 100ms cap so UI/capture never stalls.
-    static func focusSummary(for app: NSRunningApplication?) async -> String? {
+    private static func focusSummary(for app: NSRunningApplication?) async -> String? {
         guard canControl, !IsSecureEventInputEnabled(), let app,
               app.processIdentifier != getpid(),
               !AppPolicy.isPrivate(app.bundleIdentifier ?? "") else { return nil }
         let pid = app.processIdentifier
         return await timed(milliseconds: 100) {
-            let appEl = AXUIElementCreateApplication(pid)
-            AXUIElementSetMessagingTimeout(appEl, 0.08)
-            var focusedRef: CFTypeRef?
-            guard AXUIElementCopyAttributeValue(appEl, kAXFocusedUIElementAttribute as CFString, &focusedRef) == .success,
-                  let el = axElement(focusedRef) else { return nil }
-            AXUIElementSetMessagingTimeout(el, 0.05)
+            guard let el = focusedElement(pid) else { return nil }
             let role = axString(el, kAXRoleAttribute) ?? ""
             let subrole = axString(el, kAXSubroleAttribute) ?? ""
             if subrole == "AXSecureTextField" { return "密码框（安全输入）" }
@@ -580,16 +610,15 @@ enum Desktop {
     static func refinedLocation(for step: Step, app: NSRunningApplication?,
                                 frame: ScreenFrame?, on screen: NSScreen) async throws -> CGPoint {
         let base = try location(x: step.x, y: step.y, on: screen)
-        guard [.click, .doubleClick, .rightClick, .point, .circle].contains(step.action) else { return base }
+        let clicking = [.click, .doubleClick, .rightClick].contains(step.action)
+        guard clicking || step.action == .point || step.action == .circle else { return base }
+        // Look up the fallback in parallel. A matching label still takes priority.
+        async let snapped = clicking ? refineWithAX(at: base, app: app, on: screen) : nil
         if let targetText = step.targetText, !targetText.isEmpty, let image = frame?.image,
            let ocrPoint = await refineWithOCR(targetText: targetText, near: base, in: image, screenFrame: screen.frame) {
             return ocrPoint
         }
-        if [.click, .doubleClick, .rightClick].contains(step.action),
-           let axPoint = await refineWithAX(at: base, app: app, on: screen) {
-            return axPoint
-        }
-        return base
+        return await snapped ?? base
     }
 
     // AppKit positions are bottom-up. Quartz events use the top of the main display.
@@ -619,15 +648,49 @@ enum Desktop {
         return event
     }
 
-    private static func glide(from origin: CGPoint, to target: CGPoint,
+    private final class DisplayTicks: NSObject {
+        let frames = AsyncStream<CFTimeInterval>.makeStream(bufferingPolicy: .bufferingNewest(1))
+
+        @objc func tick(_ link: CADisplayLink) {
+            frames.continuation.yield(link.targetTimestamp)
+        }
+    }
+
+    // Sample one ease-in/out curve for travel, dragging and scrolling. Cap the
+    // time advanced by a late frame so a busy main thread cannot cause a jump.
+    private static func animate(on screen: NSScreen, duration: TimeInterval,
+                                check: () throws -> Void,
+                                update: (Double, Double) throws -> Void) async throws {
+        let ticks = DisplayTicks()
+        let link = screen.displayLink(target: ticks, selector: #selector(DisplayTicks.tick(_:)))
+        let fps = Float(screen.maximumFramesPerSecond)
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: min(60, fps), maximum: fps, preferred: fps)
+        let maxDelta = max(screen.minimumRefreshInterval, 1.0 / 60)
+        var previous = CACurrentMediaTime()
+        var elapsed = 0.0
+        link.add(to: .main, forMode: .common)
+        defer { link.invalidate() }
+        for await timestamp in ticks.frames.stream {
+            try check()
+            elapsed += min(maxDelta, max(0, timestamp - previous))
+            previous = timestamp
+            let t = min(1, elapsed / duration)
+            try update(t * t * (3 - 2 * t), 4 * t * (1 - t))
+            if t == 1 { return }
+        }
+        throw CancellationError()
+    }
+
+    private static func glide(to target: CGPoint, on screen: NSScreen,
                               check: () throws -> Void,
-                              onMove: (CGPoint, Double) -> Void) async throws {
+                              onFeedback: (PointerFeedback) -> Void) async throws {
+        let origin = NSEvent.mouseLocation
         let dx = target.x - origin.x
         let dy = target.y - origin.y
         let dist = hypot(dx, dy)
         guard dist >= 6 else {
             post(try mouseEvent(.mouseMoved, at: try quartz(target)))
-            onMove(target, 0)
+            onFeedback(.move(target, speed: 0))
             return
         }
         // Subtle organic arc perpendicular to the travel direction (gently bowed upward in AppKit coords).
@@ -637,25 +700,16 @@ enum Desktop {
         let bow = min(46.0, dist * 0.11)
         let control = CGPoint(x: (origin.x + target.x) * 0.5 + nx * bow,
                               y: (origin.y + target.y) * 0.5 + ny * bow)
-        let duration = min(0.28, max(0.11, 0.09 + Double(dist) / 5500.0))
-        let clock = ContinuousClock()
-        let startTime = clock.now
-        onMove(origin, 0.5)
-        while true {
-            try await Task.sleep(for: .milliseconds(8))
-            try check()
-            let elapsed = startTime.duration(to: clock.now)
-            let seconds = Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) * 1e-18
-            let t = min(1.0, max(0.0, seconds / duration))
-            let u = 1.0 - pow(1.0 - t, 3.0)
+        let duration = min(0.17, max(0.065, 0.05 + dist / 8200))
+        onFeedback(.move(origin, speed: 0))
+        try await animate(on: screen, duration: duration, check: check) { u, speed in
             let inv = 1.0 - u
             let pt = CGPoint(
                 x: inv * inv * origin.x + 2 * inv * u * control.x + u * u * target.x,
                 y: inv * inv * origin.y + 2 * inv * u * control.y + u * u * target.y
             )
             post(try mouseEvent(.mouseMoved, at: try quartz(pt)))
-            onMove(pt, (1.0 - t) * (1.0 - t))
-            if t >= 1.0 { break }
+            onFeedback(.move(pt, speed: speed))
         }
     }
 
@@ -666,28 +720,26 @@ enum Desktop {
         switch step.action {
         case .scroll:
             guard let dy = step.dy, abs(dy) <= 1800, abs(dy) >= 1 else { throw Notice("滚动距离无效。") }
-            try await glide(from: NSEvent.mouseLocation, to: point, check: check) {
-                onFeedback(.move($0, speed: $1))
-            }
+            try await glide(to: point, on: screen, check: check, onFeedback: onFeedback)
             try check()
             let start = try quartz(point)
             onFeedback(.scroll(point))
-            var remaining = Int32(-dy)
-            while remaining != 0 {
-                try await Task.sleep(for: .milliseconds(12))
-                try check()
-                let distance = min(240, max(-240, remaining))
+            let total = Int32(-dy)
+            var sent: Int32 = 0
+            let duration = min(0.20, 0.055 + abs(dy) / 7400)
+            try await animate(on: screen, duration: duration, check: check) { progress, _ in
+                // Round cumulative displacement so subpixel deltas never get lost.
+                let position = Int32((Double(total) * progress).rounded())
+                guard position != sent else { return }
                 guard let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
-                                          wheel1: distance, wheel2: 0, wheel3: 0) else { throw eventError }
+                                          wheel1: position - sent, wheel2: 0, wheel3: 0) else { throw eventError }
                 event.location = start
                 post(event)
-                remaining -= distance
+                sent = position
             }
         case .drag:
             let endPoint = try location(x: step.x2, y: step.y2, on: screen)
-            try await glide(from: NSEvent.mouseLocation, to: point, check: check) {
-                onFeedback(.move($0, speed: $1))
-            }
+            try await glide(to: point, on: screen, check: check, onFeedback: onFeedback)
             try check()
             let start = try quartz(point)
             let up = try mouseEvent(.leftMouseUp, at: start)
@@ -695,29 +747,18 @@ enum Desktop {
             post(try mouseEvent(.leftMouseDown, at: start))
             defer { post(up) }
             let dragDist = hypot(endPoint.x - point.x, endPoint.y - point.y)
-            let duration = min(0.36, max(0.16, 0.12 + Double(dragDist) / 4500.0))
-            let clock = ContinuousClock()
-            let startTime = clock.now
-            while true {
-                try await Task.sleep(for: .milliseconds(8))
-                try check()
-                let elapsed = startTime.duration(to: clock.now)
-                let seconds = Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) * 1e-18
-                let t = min(1.0, max(0.0, seconds / duration))
-                let u = t < 0.5 ? 4 * t * t * t : 1 - pow(-2 * t + 2, 3) / 2
+            let duration = min(0.27, max(0.12, 0.09 + dragDist / 5600))
+            try await animate(on: screen, duration: duration, check: check) { u, speed in
                 let pt = CGPoint(x: point.x + u * (endPoint.x - point.x),
                                  y: point.y + u * (endPoint.y - point.y))
                 let q = try quartz(pt)
                 post(try mouseEvent(.leftMouseDragged, at: q))
                 up.location = q
-                onFeedback(.move(pt, speed: sin(t * .pi)))
-                if t >= 1.0 { break }
+                onFeedback(.move(pt, speed: speed))
             }
             onFeedback(.click(endPoint, right: false))
         case .rightClick, .click, .doubleClick:
-            try await glide(from: NSEvent.mouseLocation, to: point, check: check) {
-                onFeedback(.move($0, speed: $1))
-            }
+            try await glide(to: point, on: screen, check: check, onFeedback: onFeedback)
             try check()
             let start = try quartz(point)
             let count: Int64 = step.action == .doubleClick ? 2 : 1
@@ -777,7 +818,7 @@ enum Desktop {
             }
             guard !buffer.isEmpty else { throw Notice("这段文字里有无法模拟输入的字符。") }
             try sendKey(0, text: buffer)
-            if !rest.isEmpty { try await Task.sleep(for: .milliseconds(8)) }
+            if !rest.isEmpty { try await Task.sleep(for: .milliseconds(4)) }
         }
     }
 
@@ -834,14 +875,15 @@ enum Desktop {
         return app.localizedName ?? id
     }
 
-    static func waitForFrontmost(_ bundleID: String, maxMilliseconds: Int = 2500) async throws {
+    @discardableResult
+    static func waitForFrontmost(_ bundleID: String, maxMilliseconds: Int = 2500) async throws -> NSRunningApplication {
         let deadline = ContinuousClock.now + .milliseconds(maxMilliseconds)
         while ContinuousClock.now < deadline {
             try Task.checkCancellation()
             if let app = NSWorkspace.shared.frontmostApplication, app.isFinishedLaunching,
                app.bundleIdentifier?.caseInsensitiveCompare(bundleID) == .orderedSame {
                 try await Task.sleep(for: .milliseconds(50))
-                return
+                return app
             }
             try await Task.sleep(for: .milliseconds(50))
         }
