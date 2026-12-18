@@ -94,18 +94,7 @@ SIGNING_TEAM_ID="XXXXXXXXXX"
 
 ## 工作原理
 
-```mermaid
-flowchart LR
-    U["用户（文字 / 语音 / 屏幕）"] --> UI["Bar 与 MarkOverlay（SwiftUI）"]
-    UI --> Core["Qingyu 主控制器"]
-    Core --> Voice["Voice（AVAudioEngine + 内存 WAV）"]
-    Core --> Desk["Desktop（ScreenCaptureKit + CGEvent 光标滑行）"]
-    Core --> ACP["Antigravity（常驻 agy acp JSON-RPC）"]
-    ACP --> Model["Gemini 4 Hydrogen Low（qingyu-bar Agent）"]
-    Model -->|"单行 JSON 动作"| ACP
-    ACP --> Core
-    Core -->|"指引标注 / 光标滑行与点击涟漪"| UI
-```
+![轻羽工作原理架构图](docs/architecture.zh-CN.svg)
 
 ### 动作协议说明
 
@@ -138,6 +127,9 @@ flowchart LR
 ├── qingyu-bar.md           # Agent 系统提示词（定义动作协议与安全边界）
 ├── script/
 │   └── build_and_run.sh    # 零依赖 swiftc 编译、打包、签名与启动脚本
+├── docs/
+│   ├── architecture.svg    # 英文架构原理图
+│   └── architecture.zh-CN.svg # 中文架构原理图
 ├── .env.example            # 本地签名与 Bundle ID 覆盖配置模板
 ├── 轻羽.icns               # 应用图标
 ├── README.md               # 英文文档

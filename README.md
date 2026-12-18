@@ -94,18 +94,7 @@ Plume requests only the permissions needed for the features you enable:
 
 ## How It Works
 
-```mermaid
-flowchart LR
-    U["User (Text / Voice / Screen)"] --> UI["Bar & MarkOverlay (SwiftUI)"]
-    UI --> Core["Qingyu Coordinator"]
-    Core --> Voice["Voice (AVAudioEngine + In-Memory WAV)"]
-    Core --> Desk["Desktop (ScreenCaptureKit + CGEvent Glide)"]
-    Core --> ACP["Antigravity (Persistent agy acp JSON-RPC)"]
-    ACP --> Model["Gemini 4 Hydrogen Low (qingyu-bar Agent)"]
-    Model -->|"Single-line JSON Action"| ACP
-    ACP --> Core
-    Core -->|"Point / Circle / Note / Glide + Ripple"| UI
-```
+![Plume Architecture](docs/architecture.svg)
 
 ### Supported Action Protocol
 
@@ -138,6 +127,9 @@ The bundled agent instruction ([qingyu-bar.md](qingyu-bar.md)) constrains the mo
 ├── qingyu-bar.md           # Agent system prompt defining JSON actions and safety rules
 ├── script/
 │   └── build_and_run.sh    # Zero-dependency swiftc build, bundle, codesign & launch script
+├── docs/
+│   ├── architecture.svg    # English architecture diagram
+│   └── architecture.zh-CN.svg # Simplified Chinese architecture diagram
 ├── .env.example            # Optional local code-signing / Bundle ID override template
 ├── 轻羽.icns               # Application icon
 ├── README.md               # English documentation

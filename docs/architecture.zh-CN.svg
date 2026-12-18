@@ -1,0 +1,303 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 470" width="960" height="470" role="img" aria-label="轻羽 Architecture">
+  <defs>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#11141A"/>
+      <stop offset="100%" stop-color="#0D1015"/>
+    </linearGradient>
+
+    <radialGradient id="plumeAura" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#1E88FF" stop-opacity="0.22"/>
+      <stop offset="60%" stop-color="#0EA5E9" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#0EA5E9" stop-opacity="0"/>
+    </radialGradient>
+
+    <radialGradient id="cloudAura" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#8B5CF6" stop-opacity="0.24"/>
+      <stop offset="65%" stop-color="#6D28D9" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#6D28D9" stop-opacity="0"/>
+    </radialGradient>
+
+    <linearGradient id="localZoneFill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#171E2B" stop-opacity="0.52"/>
+      <stop offset="100%" stop-color="#121722" stop-opacity="0.38"/>
+    </linearGradient>
+
+    <linearGradient id="pillFill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#222732"/>
+      <stop offset="100%" stop-color="#171B22"/>
+    </linearGradient>
+
+    <linearGradient id="pillStroke" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#6B778D" stop-opacity="0.72"/>
+      <stop offset="100%" stop-color="#363E4D" stop-opacity="0.65"/>
+    </linearGradient>
+
+    <linearGradient id="winFill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1E232D"/>
+      <stop offset="100%" stop-color="#141820"/>
+    </linearGradient>
+
+    <linearGradient id="activeBar" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#5BA2FF"/>
+      <stop offset="100%" stop-color="#2364DB"/>
+    </linearGradient>
+
+    <linearGradient id="padFill" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#202634"/>
+      <stop offset="100%" stop-color="#141821"/>
+    </linearGradient>
+
+    <radialGradient id="petalGrad" cx="42%" cy="35%" r="65%">
+      <stop offset="0%" stop-color="#7EE8FF"/>
+      <stop offset="42%" stop-color="#259BFF"/>
+      <stop offset="85%" stop-color="#135BE0"/>
+      <stop offset="100%" stop-color="#0E3DA8"/>
+    </radialGradient>
+
+    <linearGradient id="cloudFill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#2A223D"/>
+      <stop offset="100%" stop-color="#1B1628"/>
+    </linearGradient>
+
+    <linearGradient id="sparkleGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#E7DCFF"/>
+      <stop offset="100%" stop-color="#9A7BFF"/>
+    </linearGradient>
+
+    <linearGradient id="cliFill" x1="0" y1="0" x2="0.4" y2="1">
+      <stop offset="0%" stop-color="#222733"/>
+      <stop offset="100%" stop-color="#151922"/>
+    </linearGradient>
+
+    <filter id="softGlow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="5" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+
+    <filter id="orangeGlow" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="3.5" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+
+    <filter id="cardShadow" x="-20%" y="-20%" width="140%" height="165%">
+      <feDropShadow dx="0" dy="8" stdDeviation="8" flood-color="#000000" flood-opacity="0.42"/>
+    </filter>
+  </defs>
+
+  <!-- Outer dark canvas -->
+  <rect x="0" y="0" width="960" height="470" rx="22" fill="url(#bgGrad)"/>
+
+  <!-- Ambient glows -->
+  <circle cx="458" cy="296" r="140" fill="url(#plumeAura)"/>
+  <circle cx="766" cy="96" r="120" fill="url(#cloudAura)"/>
+
+  <!-- L-shaped Local Mac boundary -->
+  <path d="M 50 24 H 466 A 22 22 0 0 1 488 46 V 180 A 22 22 0 0 0 510 202 H 910 A 22 22 0 0 1 932 224 V 424 A 22 22 0 0 1 910 446 H 50 A 22 22 0 0 1 28 424 V 46 A 22 22 0 0 1 50 24 Z"
+        fill="url(#localZoneFill)" stroke="#2A3B55" stroke-width="1.4"/>
+
+  <!-- Local Mac header -->
+  <g transform="translate(52, 42)" fill="none" stroke="#96A4B8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="0" y="0" width="20" height="14" rx="2.5"/>
+    <path d="M 7 18 H 13 M 10 14 V 18"/>
+  </g>
+  <text x="82" y="55" fill="#AEB9C9" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'PingFang SC', 'Helvetica Neue', sans-serif" font-size="14" font-weight="500">Mac 本机</text>
+
+  <!-- Antigravity Cloud header -->
+  <text x="518" y="55" fill="#AEB9C9" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'PingFang SC', 'Helvetica Neue', sans-serif" font-size="14" font-weight="500">Antigravity 云端</text>
+
+  <!-- ==================== 1. FLOATING BAR ==================== -->
+  <g filter="url(#cardShadow)">
+    <rect x="52" y="84" width="356" height="56" rx="28" fill="url(#pillFill)" stroke="url(#pillStroke)" stroke-width="1.3"/>
+    <!-- 2x3 drag handle dots -->
+    <g fill="#738096">
+      <circle cx="73" cy="105" r="1.7"/><circle cx="80" cy="105" r="1.7"/>
+      <circle cx="73" cy="112" r="1.7"/><circle cx="80" cy="112" r="1.7"/>
+      <circle cx="73" cy="119" r="1.7"/><circle cx="80" cy="119" r="1.7"/>
+    </g>
+    <!-- Prompt text -->
+    <text x="96" y="118" fill="#F2F6FC" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'PingFang SC', 'Helvetica Neue', sans-serif" font-size="17" font-weight="600" letter-spacing="0.2">帮我切换到上周</text>
+    <!-- Screen share icon (active blue) -->
+    <g transform="translate(286, 102)" fill="none" stroke="#5EA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="0" y="0" width="20" height="14" rx="2.5"/>
+      <path d="M 7 18 H 13 M 10 14 V 18"/>
+    </g>
+    <!-- Mic icon -->
+    <g transform="translate(324, 101)" fill="none" stroke="#D2DAE6" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="4" y="0" width="8" height="12" rx="4"/>
+      <path d="M 1 9 A 7 7 0 0 0 15 9 M 8 16 V 20 M 5 20 H 11"/>
+    </g>
+    <!-- Send button -->
+    <circle cx="378" cy="112" r="16" fill="#528FF7"/>
+    <path d="M 378 119 V 105 M 372.5 110.5 L 378 105 L 383.5 110.5" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <text x="54" y="164" fill="#8C99AC" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'PingFang SC', 'Helvetica Neue', sans-serif" font-size="13">轻羽悬浮条 · 文字或语音</text>
+
+  <!-- Arrow: Floating Bar -> Plume -->
+  <path d="M 418 112 H 446 A 12 12 0 0 1 458 124 V 222" fill="none" stroke="#5A8DEE" stroke-width="1.8" stroke-linecap="round"/>
+  <path d="M 452.5 215 L 458 223 L 463.5 215" fill="none" stroke="#5A8DEE" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- ==================== 2. HYDROGEN LOW CLOUD ==================== -->
+  <text x="518" y="96" fill="#F4F7FC" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'PingFang SC', 'Helvetica Neue', sans-serif" font-size="18" font-weight="700">Hydrogen Low</text>
+  <text x="518" y="120" fill="#8E9BB0" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'PingFang SC', 'Helvetica Neue', sans-serif" font-size="13">识别目标位置</text>
+  <text x="518" y="140" fill="#8E9BB0" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'PingFang SC', 'Helvetica Neue', sans-serif" font-size="13">核对操作结果</text>
+
+  <!-- Cloud illustration -->
+  <g transform="translate(684, 44)" filter="url(#cardShadow)">
+    <!-- Subtle outer depth lip -->
+    <path d="M 38 98 H 134 C 154 98 166 84 166 68 C 166 53 155 41 140 39 C 138 17 119 4 98 4 C 79 4 64 14 57 29 C 53 27 48 26 43 26 C 24 26 10 40 10 58 C 10 62 11 66 12 69 C 6 73 4 80 6 87 C 9 94 17 98 38 98 Z"
+          transform="translate(0, 3)" fill="none" stroke="#624B96" stroke-width="1.2" opacity="0.6"/>
+    <!-- Main cloud body -->
+    <path d="M 38 98 H 134 C 154 98 166 84 166 68 C 166 53 155 41 140 39 C 138 17 119 4 98 4 C 79 4 64 14 57 29 C 53 27 48 26 43 26 C 24 26 10 40 10 58 C 10 62 11 66 12 69 C 6 73 4 80 6 87 C 9 94 17 98 38 98 Z"
+          fill="url(#cloudFill)" stroke="#9C80E8" stroke-width="1.6"/>
+    <!-- Circuit traces -->
+    <g fill="none" stroke="#8C74CC" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M 70 52 L 54 52 L 46 60 L 34 60"/>
+      <path d="M 78 68 L 62 82 L 46 82"/>
+      <path d="M 108 50 L 122 36 L 132 36"/>
+      <path d="M 114 60 L 130 60 L 138 68 L 148 68"/>
+      <path d="M 102 72 L 116 84 L 130 84"/>
+      <path d="M 88 32 V 20"/>
+    </g>
+    <g fill="#201933" stroke="#A68CF0" stroke-width="1.5">
+      <circle cx="31" cy="60" r="3"/>
+      <circle cx="43" cy="82" r="3"/>
+      <circle cx="135" cy="36" r="3"/>
+      <circle cx="151" cy="68" r="3"/>
+      <circle cx="133" cy="84" r="3"/>
+      <circle cx="88" cy="17" r="3"/>
+    </g>
+    <!-- Center Gemini 4-point star -->
+    <path d="M 90 31 C 92 48 96 52 113 54 C 96 56 92 60 90 77 C 88 60 84 56 67 54 C 84 52 88 48 90 31 Z"
+          fill="url(#sparkleGrad)" filter="url(#softGlow)"/>
+  </g>
+
+  <!-- ==================== 3. TARGET WINDOW ==================== -->
+  <g filter="url(#cardShadow)">
+    <!-- Subtle bottom depth lip -->
+    <rect x="64" y="241" width="206" height="126" rx="14" fill="none" stroke="#3D4657" stroke-width="1.2" opacity="0.65"/>
+    <!-- Main window -->
+    <rect x="64" y="236" width="206" height="126" rx="14" fill="url(#winFill)" stroke="#535F74" stroke-width="1.4"/>
+    <!-- Header divider -->
+    <line x1="65" y1="269" x2="269" y2="269" stroke="#2D3544" stroke-width="1"/>
+    <!-- Window dots -->
+    <circle cx="81" cy="252" r="3.4" fill="#637085"/>
+    <circle cx="93" cy="252" r="3.4" fill="#637085"/>
+    <circle cx="105" cy="252" r="3.4" fill="#637085"/>
+    <!-- Segmented control -->
+    <rect x="160" y="242" width="98" height="21" rx="7" fill="#12161E" stroke="#2B3444" stroke-width="1"/>
+    <rect x="208" y="244" width="48" height="17" rx="5.5" fill="#1F3457"/>
+    <text x="184" y="256" text-anchor="middle" fill="#8A96A8" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'PingFang SC', 'Helvetica Neue', sans-serif" font-size="10.5" font-weight="500">本周</text>
+    <text x="232" y="256" text-anchor="middle" fill="#6DB1FF" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'PingFang SC', 'Helvetica Neue', sans-serif" font-size="10.5" font-weight="600">上周</text>
+    <!-- Chart grid -->
+    <g stroke="#252E3C" stroke-width="1">
+      <line x1="80" y1="292" x2="254" y2="292"/>
+      <line x1="80" y1="316" x2="254" y2="316"/>
+      <line x1="80" y1="340" x2="254" y2="340"/>
+    </g>
+    <!-- Chart bars -->
+    <rect x="84"  y="307" width="18" height="39" rx="4" fill="#1F3254"/>
+    <rect x="112" y="319" width="18" height="27" rx="4" fill="#1F3254"/>
+    <rect x="140" y="294" width="18" height="52" rx="4" fill="#1F3254"/>
+    <rect x="168" y="313" width="18" height="33" rx="4" fill="#1F3254"/>
+    <rect x="196" y="280" width="18" height="66" rx="4" fill="url(#activeBar)"/>
+    <rect x="224" y="301" width="18" height="45" rx="4" fill="#1F3254"/>
+  </g>
+
+  <!-- Glowing orange target ring + crisp clicking cursor -->
+  <circle cx="232" cy="252" r="23" fill="none" stroke="#F29D52" stroke-width="2" filter="url(#orangeGlow)"/>
+  <path d="M 237 262 L 243 290 L 250 281 L 260 284 Z" fill="#FFFFFF" stroke="#11141A" stroke-width="1.8" stroke-linejoin="round"/>
+
+  <text x="167" y="397" text-anchor="middle" fill="#F4F7FC" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'PingFang SC', 'Helvetica Neue', sans-serif" font-size="16" font-weight="700">目标窗口</text>
+  <text x="167" y="419" text-anchor="middle" fill="#8C99AC" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'PingFang SC', 'Helvetica Neue', sans-serif" font-size="12.5">销量图切到上周</text>
+
+  <!-- ==================== 4. PLUME / 轻羽 CENTER NODE ==================== -->
+  <!-- Isometric glass pad -->
+  <g filter="url(#cardShadow)">
+    <path d="M 458 268 L 538 302 C 546 305 546 313 538 317 L 468 355 C 460 359 448 359 440 355 L 378 321 C 370 317 370 309 378 305 L 444 268 C 449 265 454 265 458 268 Z"
+          transform="translate(0, 4)" fill="none" stroke="#364152" stroke-width="1.2"/>
+    <path d="M 458 268 L 538 302 C 546 305 546 313 538 317 L 468 355 C 460 359 448 359 440 355 L 378 321 C 370 317 370 309 378 305 L 444 268 C 449 265 454 265 458 268 Z"
+          fill="url(#padFill)" stroke="#55647B" stroke-width="1.4"/>
+    <!-- Subtle corner reticle ticks on pad -->
+    <g fill="none" stroke="#7A94B8" stroke-width="1.4" stroke-linecap="round" opacity="0.65">
+      <path d="M 398 313 L 407 308 M 398 313 L 407 318"/>
+      <path d="M 521 310 L 511 305 M 521 310 L 511 315"/>
+      <path d="M 456 346 L 446 341 M 456 346 L 466 341"/>
+    </g>
+  </g>
+
+  <!-- Glowing 6-lobe Petal + Pointer Arrow (exact Bar.swift Petal curve) -->
+  <g filter="url(#cardShadow)">
+    <path d="M506.6,286.0 L505.4,288.5 L504.1,290.8 L502.7,293.1 L501.4,295.2 L500.2,297.3 L499.2,299.4 L498.4,301.5 L497.9,303.8 L497.5,306.1 L497.2,308.6 L496.9,311.2 L496.4,313.9 L495.8,316.6 L494.8,319.1 L493.5,321.5 L491.8,323.6 L489.8,325.3 L487.5,326.6 L485.0,327.5 L482.3,328.1 L479.6,328.3 L476.8,328.3 L474.2,328.2 L471.7,328.2 L469.3,328.2 L467.0,328.3 L464.8,328.8 L462.6,329.4 L460.3,330.3 L458.0,331.3 L455.6,332.3 L453.0,333.2 L450.4,334.0 L447.7,334.4 L445.0,334.5 L442.4,334.1 L439.9,333.2 L437.6,331.9 L435.5,330.1 L433.7,328.1 L432.1,325.8 L430.8,323.5 L429.5,321.2 L428.3,318.9 L427.1,316.9 L425.8,315.0 L424.4,313.2 L422.7,311.7 L420.8,310.1 L418.8,308.6 L416.7,307.0 L414.6,305.3 L412.6,303.4 L410.9,301.3 L409.5,299.0 L408.6,296.5 L408.1,293.9 L408.1,291.2 L408.6,288.6 L409.4,286.0 L410.6,283.5 L411.9,281.2 L413.3,278.9 L414.6,276.8 L415.8,274.7 L416.8,272.6 L417.6,270.5 L418.1,268.2 L418.5,265.9 L418.8,263.4 L419.1,260.8 L419.6,258.1 L420.2,255.4 L421.2,252.9 L422.5,250.5 L424.2,248.4 L426.2,246.7 L428.5,245.4 L431.0,244.5 L433.7,243.9 L436.4,243.7 L439.2,243.7 L441.8,243.8 L444.3,243.8 L446.7,243.8 L449.0,243.7 L451.2,243.2 L453.4,242.6 L455.7,241.7 L458.0,240.7 L460.4,239.7 L463.0,238.8 L465.6,238.0 L468.3,237.6 L471.0,237.5 L473.6,237.9 L476.1,238.8 L478.4,240.1 L480.5,241.9 L482.3,243.9 L483.9,246.2 L485.2,248.5 L486.5,250.8 L487.7,253.1 L488.9,255.1 L490.2,257.0 L491.6,258.8 L493.3,260.3 L495.2,261.9 L497.2,263.4 L499.3,265.0 L501.4,266.7 L503.4,268.6 L505.1,270.7 L506.5,273.0 L507.4,275.5 L507.9,278.1 L507.9,280.8 L507.4,283.4 Z" fill="url(#petalGrad)" stroke="#9BE7FF" stroke-width="1.5" stroke-opacity="0.8"/>
+    <path d="M502.8,286.0 L501.7,288.3 L500.5,290.5 L499.2,292.5 L498.0,294.5 L496.9,296.4 L495.9,298.3 L495.2,300.3 L494.7,302.4 L494.4,304.5 L494.1,306.9 L493.8,309.3 L493.4,311.7 L492.8,314.2 L491.9,316.5 L490.7,318.7 L489.2,320.6 L487.3,322.2 L485.2,323.4 L482.9,324.3 L480.4,324.8 L477.9,325.0 L475.4,325.0 L472.9,324.9 L470.6,324.8 L468.4,324.9 L466.3,325.0 L464.2,325.4 L462.2,326.0 L460.1,326.8 L458.0,327.7 L455.8,328.7 L453.4,329.5 L451.0,330.2 L448.5,330.6 L446.0,330.7 L443.6,330.3 L441.3,329.5 L439.2,328.3 L437.3,326.7 L435.6,324.8 L434.2,322.7 L432.9,320.6 L431.8,318.4 L430.7,316.4 L429.6,314.4 L428.4,312.7 L427.0,311.1 L425.5,309.6 L423.7,308.2 L421.9,306.9 L419.9,305.4 L418.0,303.8 L416.2,302.0 L414.6,300.1 L413.3,298.0 L412.4,295.7 L412.0,293.3 L412.0,290.8 L412.4,288.4 L413.2,286.0 L414.3,283.7 L415.5,281.5 L416.8,279.5 L418.0,277.5 L419.1,275.6 L420.1,273.7 L420.8,271.7 L421.3,269.6 L421.6,267.5 L421.9,265.1 L422.2,262.7 L422.6,260.3 L423.2,257.8 L424.1,255.5 L425.3,253.3 L426.8,251.4 L428.7,249.8 L430.8,248.6 L433.1,247.7 L435.6,247.2 L438.1,247.0 L440.6,247.0 L443.1,247.1 L445.4,247.2 L447.6,247.1 L449.7,247.0 L451.8,246.6 L453.8,246.0 L455.9,245.2 L458.0,244.3 L460.2,243.3 L462.6,242.5 L465.0,241.8 L467.5,241.4 L470.0,241.3 L472.4,241.7 L474.7,242.5 L476.8,243.7 L478.7,245.3 L480.4,247.2 L481.8,249.3 L483.1,251.4 L484.2,253.6 L485.3,255.6 L486.4,257.6 L487.6,259.3 L489.0,260.9 L490.5,262.4 L492.3,263.8 L494.1,265.1 L496.1,266.6 L498.0,268.2 L499.8,270.0 L501.4,271.9 L502.7,274.0 L503.6,276.3 L504.0,278.7 L504.0,281.2 L503.6,283.6 Z" fill="none" stroke="#FFFFFF" stroke-width="0.9" stroke-opacity="0.32"/>
+    <!-- Pointer arrow inside petal -->
+    <path d="M 443 272 L 476 285 L 461 290 L 456 305 Z" fill="#F2FAFF" stroke="#082442" stroke-width="2.3" stroke-linejoin="round"/>
+  </g>
+
+  <text x="458" y="397" text-anchor="middle" fill="#F4F7FC" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'PingFang SC', 'Helvetica Neue', sans-serif" font-size="16" font-weight="700">轻羽</text>
+  <text x="458" y="419" text-anchor="middle" fill="#8C99AC" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'PingFang SC', 'Helvetica Neue', sans-serif" font-size="12.5">检查权限，用 CGEvent 滑行点击</text>
+
+  <!-- ==================== 5. agy CLI TERMINAL ==================== -->
+  <g filter="url(#cardShadow)">
+    <!-- Isometric tilted terminal card -->
+    <g transform="translate(758, 304) rotate(13) skewX(-24)">
+      <rect x="-74" y="-44" width="148" height="92" rx="14" transform="translate(0, 5)" fill="none" stroke="#394354" stroke-width="1.2"/>
+      <rect x="-74" y="-44" width="148" height="92" rx="14" fill="url(#cliFill)" stroke="#5A687E" stroke-width="1.5"/>
+      <!-- Dots -->
+      <circle cx="-57" cy="-30" r="2.8" fill="#637085"/>
+      <circle cx="-46" cy="-30" r="2.8" fill="#637085"/>
+      <circle cx="-35" cy="-30" r="2.8" fill="#637085"/>
+      <!-- >_ prompt -->
+      <path d="M -56 -12 L -44 -5 L -56 2" fill="none" stroke="#E5ECF6" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+      <line x1="-38" y1="3" x2="-24" y2="3" stroke="#E5ECF6" stroke-width="2.6" stroke-linecap="round"/>
+      <!-- Code lines -->
+      <rect x="-56" y="14" width="26" height="5" rx="2.5" fill="#F29D52"/>
+      <rect x="-24" y="14" width="52" height="5" rx="2.5" fill="#5A8DEE"/>
+      <rect x="-56" y="26" width="38" height="5" rx="2.5" fill="#5A8DEE"/>
+      <rect x="-12" y="26" width="28" height="5" rx="2.5" fill="#F29D52"/>
+      <rect x="22"  y="26" width="24" height="5" rx="2.5" fill="#46546A"/>
+    </g>
+  </g>
+
+  <text x="762" y="397" text-anchor="middle" fill="#F4F7FC" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'PingFang SC', 'Helvetica Neue', sans-serif" font-size="16" font-weight="700">agy CLI</text>
+  <text x="762" y="419" text-anchor="middle" fill="#8C99AC" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'PingFang SC', 'Helvetica Neue', sans-serif" font-size="12.5">通过 ACP 传递消息</text>
+
+  <!-- ==================== 6. FLOW ARROWS & LABELS ==================== -->
+
+  <!-- Plume -> Target Window (Orange: Glide & Click) -->
+  <line x1="382" y1="286" x2="284" y2="286" stroke="#F29D52" stroke-width="1.8" stroke-linecap="round"/>
+  <path d="M 292 280.5 L 283 286 L 292 291.5" fill="none" stroke="#F29D52" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="333" y="274" text-anchor="middle" fill="#F4A862" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'PingFang SC', 'Helvetica Neue', sans-serif" font-size="12.5" font-weight="500">实际点击</text>
+
+  <!-- Target Window -> Plume (Blue: Re-capture) -->
+  <line x1="284" y1="322" x2="366" y2="322" stroke="#5A8DEE" stroke-width="1.8" stroke-linecap="round"/>
+  <path d="M 358 316.5 L 367 322 L 358 327.5" fill="none" stroke="#5A8DEE" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="325" y="343" text-anchor="middle" fill="#6AA0F8" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'PingFang SC', 'Helvetica Neue', sans-serif" font-size="12.5" font-weight="500">重新截图</text>
+
+  <!-- Plume -> agy CLI (Blue: Prompt & Screenshot) -->
+  <line x1="534" y1="286" x2="664" y2="286" stroke="#5A8DEE" stroke-width="1.8" stroke-linecap="round"/>
+  <circle cx="599" cy="286" r="3.5" fill="#5A8DEE"/>
+  <path d="M 656 280.5 L 665 286 L 656 291.5" fill="none" stroke="#5A8DEE" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="599" y="274" text-anchor="middle" fill="#6AA0F8" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'PingFang SC', 'Helvetica Neue', sans-serif" font-size="12.5" font-weight="500">指令和截图</text>
+
+  <!-- agy CLI -> Plume (Orange: Click Coords) -->
+  <line x1="656" y1="322" x2="552" y2="322" stroke="#F29D52" stroke-width="1.8" stroke-linecap="round"/>
+  <path d="M 560 316.5 L 551 322 L 560 327.5" fill="none" stroke="#F29D52" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="604" y="343" text-anchor="middle" fill="#F4A862" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'PingFang SC', 'Helvetica Neue', sans-serif" font-size="12.5" font-weight="500">点击坐标</text>
+  <text x="604" y="360" text-anchor="middle" fill="#F4A862" font-family="'SF Mono', Menlo, Monaco, Consolas, monospace" font-size="12" font-weight="500">(718, 398)</text>
+
+  <!-- agy CLI -> Hydrogen Low (Blue: Invoke Model) -->
+  <line x1="744" y1="246" x2="744" y2="156" stroke="#5A8DEE" stroke-width="1.8" stroke-linecap="round"/>
+  <path d="M 738.5 164 L 744 155 L 749.5 164" fill="none" stroke="#5A8DEE" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="732" y="188" text-anchor="end" fill="#6AA0F8" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'PingFang SC', 'Helvetica Neue', sans-serif" font-size="12.5" font-weight="500">调用模型</text>
+
+  <!-- Hydrogen Low -> agy CLI (Orange: Action JSON) -->
+  <line x1="792" y1="156" x2="792" y2="250" stroke="#F29D52" stroke-width="1.8" stroke-linecap="round"/>
+  <path d="M 786.5 242 L 792 251 L 797.5 242" fill="none" stroke="#F29D52" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="804" y="188" text-anchor="start" fill="#F4A862" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'PingFang SC', 'Helvetica Neue', sans-serif" font-size="12.5" font-weight="500">动作 JSON</text>
+</svg>
