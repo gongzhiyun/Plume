@@ -18,7 +18,7 @@ Built in pure SwiftUI + AppKit with **zero third-party dependencies** and ~2,000
 - **Native Liquid Glass Floating Bar** — A non-activating `NSPanel` that floats above all Spaces and full-screen apps without stealing focus, folds into a compact pill while working or listening, and remembers its relative screen anchor across displays.
 - **Multimodal Input (Text, Voice & Screen)** — Type naturally, toggle hands-free continuous voice (`⌘D`) with in-memory 16 kHz PCM WAV streaming (zero temp files, 0.35s pre-roll ring buffer, adaptive VAD endpointing, automatic Bluetooth route recovery), and share the active window's display on demand via `ScreenCaptureKit`.
 - **Skydive-Style Cursor Glide & Visual Overlays** — Smooth curved quadratic-Bezier cursor gliding (~120Hz `easeOutCubic`), a seam-free tapered cyan comet ribbon, animated petal pointer, and expanding click / double-click / right-click / scroll ripples rendered via `TimelineView` + `Canvas`. Also supports non-intrusive visual guidance (`point`, `circle`, and floating glass `note` callouts) without clicking.
-- **Fast Persistent ACP Backend** — Keeps a warm sandboxed `agy acp` subprocess alive for ~25ms session resets (vs. ~2.8s cold start), streams partial answers live, and short-circuits unambiguous app/Chrome homepage launch commands locally (with Simplified Chinese localized app-name indexing even on English macOS).
+- **Fast Persistent ACP & Hybrid Precision Engine** — Keeps a warm sandboxed `agy acp` subprocess alive for ~25ms session resets (vs. ~2.8s cold start), streams partial answers live, short-circuits unambiguous app/Chrome homepage launch commands locally (with Simplified Chinese localized app-name indexing even on English macOS), supports **multi-step deterministic action batching (`batch`)** to cut LLM round-trips by 3×–4×, attaches lightweight **Accessibility (AX) focus context + click-center snapping**, and runs ~20ms ROI-cropped **Apple Vision OCR** when `targetText` is supplied to nail labeled controls dead-center even in WeChat or Electron apps.
 - **Auto-Dismissing Result Bubbles** — Action completions, short notices, and Q&A replies fade away automatically based on reading length, pause while hovered so you can read or copy text, and can be dismissed anytime via `×` or `Esc`.
 - **Privacy & Safety First** — Password managers are excluded from screen capture; terminals, script tools, password managers, System Settings automation, and secure input fields are strictly blocked; screen content is treated as untrusted data; irreversible high-risk actions require confirmation; manual clicks/scrolls/keys yield immediately, and double-tapping `Esc` stops everything instantly.
 
@@ -105,11 +105,12 @@ The bundled agent instruction ([qingyu-bar.md](qingyu-bar.md)) constrains the mo
 | `answer` | Streamed text reply, follow-up question, or verified completion summary |
 | `point` / `circle` / `note` / `clear` | Read-only visual overlays on the screen (arrow pointer, highlighted circle, floating glass note) |
 | `open` | Launch or switch to a local GUI app (or open a homepage directly in Google Chrome) |
-| `click` / `doubleClick` / `rightClick` | Smooth curved cursor glide + click ripple at normalized `(0..1000, 0..1000)` coordinates |
+| `click` / `doubleClick` / `rightClick` | Smooth curved cursor glide + click ripple at normalized `(0..1000, 0..1000)` coordinates; optional `targetText` enables ROI Vision OCR centering, with native AX click snapping as fallback |
 | `drag` | Smooth glide to start point + ease-in-out drag to `(x2, y2)` with glowing trail |
 | `scroll` | Smooth glide to target + pixel-smooth vertical scrolling (`dy`) |
 | `type` | Chunked Unicode text input into the currently focused field |
 | `key` | Whitelisted macOS shortcuts (`cmd+a/c/v/x/z/s/f/l/t/n/w/+/-/0`, `cmd+shift+z`, arrows, `return`, `tab`, `escape`, `delete`, etc.) |
+| `batch` | Execute 2–5 deterministic sequential sub-steps (`steps`) in a single model round-trip (e.g. click input → type → press Return) with chained cursor glides |
 | `wait` | Wait 1s when the UI is visibly loading, then re-check |
 | `screen` | Ask the user to enable screen sharing when visual context is needed |
 
@@ -121,7 +122,7 @@ The bundled agent instruction ([qingyu-bar.md](qingyu-bar.md)) constrains the mo
 .
 ├── Qingyu.swift            # App entry point, state machine, shortcuts, turn loop & overlay lifecycle
 ├── Bar.swift               # Liquid Glass floating bar, auto-dismiss bubbles, Mark & GlideOverlay (Canvas)
-├── Desktop.swift           # ScreenCaptureKit capture cache, curved cursor glide, CGEvent input & app index
+├── Desktop.swift           # ScreenCaptureKit capture, AX focus/snap, ROI Vision OCR, curved glide & CGEvent input
 ├── Antigravity.swift       # Persistent agy acp JSON-RPC client, streaming answer parser & safety checks
 ├── Voice.swift             # 16 kHz in-memory PCM ring buffer, adaptive VAD endpointing & WAV encoder
 ├── qingyu-bar.md           # Agent system prompt defining JSON actions and safety rules

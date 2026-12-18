@@ -11,13 +11,19 @@ struct Step: Decodable {
     enum Action: String, Decodable {
         case answer, point, circle, note, clear, screen
         case click, doubleClick, rightClick, drag, scroll, type, key, open, wait
+        case batch
     }
     let action: Action
     private let text: String?
     var label: String { text ?? "" }
     let x, y, w, h, x2, y2, dy: Double?
-    let value, key, bundle, site: String?
+    let value, key, bundle, site, targetText: String?
     let confirm, openOnly: Bool?
+    let steps: [Step]?
+
+    static let batchAllowed: Set<Action> = [
+        .click, .doubleClick, .rightClick, .drag, .scroll, .type, .key, .wait
+    ]
 
     static func parse(_ response: String) throws -> Step {
         let clean = response.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -35,6 +41,12 @@ struct Step: Decodable {
         if step.action != .clear && step.label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             throw invalid
         }
+        if step.action == .batch {
+            guard let substeps = step.steps, !substeps.isEmpty, substeps.count <= 6,
+                  substeps.allSatisfy({ batchAllowed.contains($0.action) && !$0.label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else {
+                throw invalid
+            }
+        }
         return step
     }
 
@@ -48,6 +60,9 @@ struct Step: Decodable {
     func repeats(_ other: Step) -> Bool {
         guard action == other.action else { return false }
         switch action {
+        case .batch:
+            guard let a = steps, let b = other.steps, a.count == b.count else { return false }
+            return zip(a, b).allSatisfy { $0.repeats($1) }
         case .type: return value == other.value
         case .key: return key?.lowercased() == other.key?.lowercased()
         default:

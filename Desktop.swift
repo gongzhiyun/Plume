@@ -3,6 +3,7 @@ import ScreenCaptureKit
 import Carbon.HIToolbox
 import ImageIO
 import UniformTypeIdentifiers
+import Vision
 
 extension NSScreen {
     var displayID: CGDirectDisplayID? {
@@ -31,6 +32,7 @@ private enum AppPolicy {
 struct ScreenFrame {
     let jpeg: Data
     let preview: [UInt8]
+    let image: CGImage
 
     // A few isolated pixels can change just from the caret or the menu bar clock.
     func changed(since prior: [UInt8]) -> Bool {
@@ -117,7 +119,7 @@ private actor ScreenCaptureCache {
             context.interpolationQuality = .low
             context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
         }
-        return ScreenFrame(jpeg: output as Data, preview: preview)
+        return ScreenFrame(jpeg: output as Data, preview: preview, image: image)
     }
 
     private func grab(_ target: Entry) async throws -> CGImage {
@@ -311,6 +313,193 @@ enum Desktop {
         guard frame.width > 0, frame.height > 0 else { throw Notice("屏幕已切换，请重新唤起轻羽。") }
         return CGPoint(x: frame.minX + min(x * frame.width / 1000, frame.width - 1),
                        y: frame.maxY - min(y * frame.height / 1000, frame.height - 1))
+    }
+
+    private static func axString(_ element: AXUIElement, _ attr: String) -> String? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, attr as CFString, &value) == .success,
+              let text = value as? String else { return nil }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    private static func axRect(_ element: AXUIElement) -> CGRect? {
+        var posRef: CFTypeRef?, sizeRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXPositionAttribute as CFString, &posRef) == .success,
+              AXUIElementCopyAttributeValue(element, kAXSizeAttribute as CFString, &sizeRef) == .success,
+              let posVal = posRef, let sizeVal = sizeRef,
+              CFGetTypeID(posVal) == AXValueGetTypeID(),
+              CFGetTypeID(sizeVal) == AXValueGetTypeID() else { return nil }
+        var pos = CGPoint.zero
+        var size = CGSize.zero
+        guard AXValueGetValue(posVal as! AXValue, .cgPoint, &pos),
+              AXValueGetValue(sizeVal as! AXValue, .cgSize, &size) else { return nil }
+        return CGRect(origin: pos, size: size)
+    }
+
+    private static func axElement(_ ref: CFTypeRef?) -> AXUIElement? {
+        guard let ref, CFGetTypeID(ref) == AXUIElementGetTypeID() else { return nil }
+        return (ref as! AXUIElement)
+    }
+
+    /// Reads only the focused UI element (~1ms, 120ms IPC timeout) so the model knows whether an input is already focused.
+    static func focusSummary(for app: NSRunningApplication?) -> String? {
+        guard canControl, !IsSecureEventInputEnabled(), let app,
+              app.processIdentifier != getpid(),
+              !AppPolicy.isPrivate(app.bundleIdentifier ?? "") else { return nil }
+        let appEl = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(appEl, 0.12)
+        var focusedRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(appEl, kAXFocusedUIElementAttribute as CFString, &focusedRef) == .success,
+              let el = axElement(focusedRef) else { return nil }
+        AXUIElementSetMessagingTimeout(el, 0.08)
+        let role = axString(el, kAXRoleAttribute) ?? ""
+        let subrole = axString(el, kAXSubroleAttribute) ?? ""
+        if subrole == "AXSecureTextField" { return "密码框（安全输入）" }
+
+        let kind: String
+        let isInput: Bool
+        switch role {
+        case "AXSearchField": kind = "搜索框"; isInput = true
+        case "AXTextField", "AXTextArea", "AXComboBox": kind = "输入框"; isInput = true
+        case "AXButton", "AXPopUpButton", "AXMenuButton": kind = "按钮"; isInput = false
+        case "AXTabButton": kind = "标签页"; isInput = false
+        case "AXCheckBox", "AXRadioButton": kind = "选项"; isInput = false
+        default: return nil
+        }
+
+        let name = (axString(el, kAXTitleAttribute) ?? axString(el, kAXPlaceholderValueAttribute)
+                    ?? axString(el, kAXDescriptionAttribute)).map { String($0.prefix(18)) }
+        var detail = name.map { "\(kind)「\($0)」" } ?? kind
+        if isInput {
+            let textCount = axString(el, kAXValueAttribute)?.count ?? 0
+            detail += textCount > 0 ? "（已有\(textCount)字）" : "（空）"
+        }
+        return detail
+    }
+
+    /// Softly snaps a click point onto the exact pixel center of a compact native AX control if present nearby.
+    private static func refineWithAX(at point: CGPoint, app: NSRunningApplication?, on screen: NSScreen) -> CGPoint? {
+        guard canControl, let app,
+              let primary = NSScreen.screens.first,
+              let q = try? quartz(point) else { return nil }
+        let appEl = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(appEl, 0.08)
+        var hitRef: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(appEl, Float(q.x), Float(q.y), &hitRef) == .success,
+              var el = hitRef else { return nil }
+        AXUIElementSetMessagingTimeout(el, 0.06)
+
+        let clickableRoles: Set<String> = [
+            "AXButton", "AXCheckBox", "AXRadioButton", "AXPopUpButton",
+            "AXMenuButton", "AXMenuItem", "AXTabButton", "AXLink",
+            "AXDisclosureTriangle", "AXIncrementor"
+        ]
+        var role = axString(el, kAXRoleAttribute) ?? ""
+        if ["AXStaticText", "AXImage"].contains(role) {
+            var parentRef: CFTypeRef?
+            if AXUIElementCopyAttributeValue(el, kAXParentAttribute as CFString, &parentRef) == .success,
+               let parent = axElement(parentRef) {
+                AXUIElementSetMessagingTimeout(parent, 0.06)
+                let parentRole = axString(parent, kAXRoleAttribute) ?? ""
+                if clickableRoles.contains(parentRole) {
+                    el = parent
+                    role = parentRole
+                }
+            }
+        }
+        guard clickableRoles.contains(role), let rect = axRect(el) else { return nil }
+        guard (10...260).contains(rect.width), (10...80).contains(rect.height),
+              rect.insetBy(dx: -10, dy: -10).contains(q) else { return nil }
+        let cx = rect.midX, cy = rect.midY
+        guard hypot(cx - q.x, cy - q.y) <= 22 else { return nil }
+        let snapped = CGPoint(x: cx, y: primary.frame.maxY - cy)
+        return screen.frame.contains(snapped) ? snapped : nil
+    }
+
+    /// Runs Apple Vision OCR only on a small ROI patch around the model's visual coordinate (~20ms on ANE)
+    /// to lock clicks dead-center onto labeled UI elements (including WeChat/Electron where AX is incomplete).
+    nonisolated private static func refineWithOCR(targetText: String, near approx: CGPoint,
+                                                  in image: CGImage, screenFrame: CGRect) async -> CGPoint? {
+        let needle = targetText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !needle.isEmpty, needle.count <= 40,
+              screenFrame.width > 0, screenFrame.height > 0 else { return nil }
+        let imgW = Double(image.width), imgH = Double(image.height)
+        guard imgW > 0, imgH > 0 else { return nil }
+
+        let px = ((approx.x - screenFrame.minX) / screenFrame.width) * imgW
+        let py = ((screenFrame.maxY - approx.y) / screenFrame.height) * imgH
+        let hw = max(140.0, imgW * 0.14)
+        let hh = max(90.0, imgH * 0.14)
+        let x0 = floor(max(0, px - hw))
+        let y0 = floor(max(0, py - hh))
+        let x1 = ceil(min(imgW, px + hw))
+        let y1 = ceil(min(imgH, py + hh))
+        let cropRect = CGRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0)
+        guard cropRect.width >= 16, cropRect.height >= 16,
+              let cropped = image.cropping(to: cropRect) else { return nil }
+
+        return await Task.detached(priority: .userInitiated) {
+            let request = VNRecognizeTextRequest()
+            request.recognitionLevel = .accurate
+            request.recognitionLanguages = ["zh-Hans", "en-US"]
+            request.usesLanguageCorrection = false
+            let handler = VNImageRequestHandler(cgImage: cropped, options: [:])
+            guard (try? handler.perform([request])) != nil,
+                  let results = request.results, !results.isEmpty else { return nil }
+
+            var best: (point: CGPoint, exact: Bool, distance: Double)?
+            for obs in results {
+                guard let candidate = obs.topCandidates(1).first else { continue }
+                let text = candidate.string
+                let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                let box: CGRect
+                let exact: Bool
+                if trimmed.caseInsensitiveCompare(needle) == .orderedSame {
+                    box = obs.boundingBox
+                    exact = true
+                } else if let range = text.range(of: needle, options: .caseInsensitive),
+                          let subBox = try? candidate.boundingBox(for: range)?.boundingBox {
+                    box = subBox
+                    exact = false
+                } else {
+                    continue
+                }
+                // Vision boundingBox uses bottom-left origin in normalized [0, 1] crop coordinates.
+                let fullX = cropRect.minX + Double(box.midX) * cropRect.width
+                let fullY = cropRect.minY + (1.0 - Double(box.midY)) * cropRect.height
+                let appKitPt = CGPoint(
+                    x: screenFrame.minX + (fullX / imgW) * screenFrame.width,
+                    y: screenFrame.maxY - (fullY / imgH) * screenFrame.height
+                )
+                guard screenFrame.contains(appKitPt) else { continue }
+                let dist = hypot(appKitPt.x - approx.x, appKitPt.y - approx.y)
+                guard dist <= 140 else { continue }
+                if let current = best {
+                    if (exact && !current.exact) || (exact == current.exact && dist < current.distance) {
+                        best = (appKitPt, exact, dist)
+                    }
+                } else {
+                    best = (appKitPt, exact, dist)
+                }
+            }
+            return best?.point
+        }.value
+    }
+
+    static func refinedLocation(for step: Step, app: NSRunningApplication?,
+                                frame: ScreenFrame?, on screen: NSScreen) async throws -> CGPoint {
+        let base = try location(x: step.x, y: step.y, on: screen)
+        guard [.click, .doubleClick, .rightClick, .point, .circle].contains(step.action) else { return base }
+        if let targetText = step.targetText, !targetText.isEmpty, let image = frame?.image,
+           let ocrPoint = await refineWithOCR(targetText: targetText, near: base, in: image, screenFrame: screen.frame) {
+            return ocrPoint
+        }
+        if [.click, .doubleClick, .rightClick].contains(step.action),
+           let axPoint = refineWithAX(at: base, app: app, on: screen) {
+            return axPoint
+        }
+        return base
     }
 
     // AppKit positions are bottom-up. Quartz events use the top of the main display.

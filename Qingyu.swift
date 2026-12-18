@@ -738,8 +738,9 @@ final class Qingyu: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 frame = nil
             }
             try Task.checkCancellation()
+            let focusLine = sharing ? Desktop.focusSummary(for: app).map { "\n当前焦点：\($0)" } ?? "" : ""
             let context = sharing
-                ? "附当前截图。前台应用：\(app?.localizedName ?? "")（\(app?.bundleIdentifier ?? "")）"
+                ? "附当前截图。前台应用：\(app?.localizedName ?? "")（\(app?.bundleIdentifier ?? "")）\(focusLine)"
                 : "此次没有截图，屏幕共享已关闭。"
             let step = try await agent.ask(message + "\n" + context, audio: index == 0 ? audio : nil, screen: frame?.jpeg) { [weak self] partial in
                 guard let self, self.running else { return }
@@ -789,7 +790,7 @@ final class Qingyu: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
             if [.point, .circle, .note].contains(step.action) {
                 guard app == NSWorkspace.shared.frontmostApplication else { throw Notice("前台应用已切换，请重试。") }
-                let p = try Desktop.location(x: step.x, y: step.y, on: display)
+                let p = try await Desktop.refinedLocation(for: step, app: app, frame: frame, on: display)
                 mark(step, point: p, on: display)
                 status = ""
                 return false
@@ -812,16 +813,86 @@ final class Qingyu: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 if stalled >= 2 { throw Notice("已尝试两次，画面没有变化，请检查目标。") }
             }
             try Desktop.checkTarget(app)
+            if step.action == .batch, let substeps = step.steps {
+                if step.confirm == true {
+                    try await askUser(.confirm, "确认执行「\(step.label)」？")
+                    epoch = userActivity
+                }
+                var completed: [String] = []
+                var interrupted = false
+                var screenChanged = false
+                for (subIndex, sub) in substeps.enumerated() {
+                    try Task.checkCancellation()
+                    if epoch != userActivity || app != NSWorkspace.shared.frontmostApplication || activeField {
+                        try await askUser(.resume, "你已接手，自动操作已暂停。")
+                        interrupted = true
+                        break
+                    }
+                    try Desktop.checkTarget(app)
+                    if sub.needsConfirmation {
+                        if [.click, .doubleClick, .rightClick, .drag, .scroll].contains(sub.action) {
+                            let p = try await Desktop.refinedLocation(for: sub, app: app, frame: frame, on: display)
+                            mark(sub, point: p, on: display)
+                        }
+                        try await askUser(.confirm, "确认执行「\(sub.label)」？")
+                        epoch = userActivity
+                    }
+                    status = sub.label
+                    if sub.action == .wait {
+                        try await Task.sleep(for: .milliseconds(700))
+                        completed.append(sub.label)
+                        continue
+                    }
+                    guard try await execute(sub, app: app, epoch: epoch, on: display, frame: frame) else {
+                        screenChanged = true
+                        break
+                    }
+                    acted = true
+                    completed.append(sub.label)
+                    if subIndex + 1 < substeps.count {
+                        let nextAction = substeps[subIndex + 1].action
+                        let gapMs: Int
+                        switch sub.action {
+                        case .click, .doubleClick, .rightClick:
+                            gapMs = (nextAction == .type || nextAction == .key) ? 120 : 80
+                        case .type: gapMs = 60
+                        case .key: gapMs = 80
+                        default: gapMs = 150
+                        }
+                        try await Task.sleep(for: .milliseconds(gapMs))
+                    }
+                }
+                if interrupted {
+                    let done = completed.isEmpty ? "" : "此前已完成：\(completed.joined(separator: " → "))。"
+                    message = "用户刚才手动操作过，\(done)请重新核对画面后继续。"
+                    continue
+                }
+                if screenChanged {
+                    screenChanges += 1
+                    if screenChanges >= 2 {
+                        try await askUser(.resume, "目标窗口正在切换屏幕，请等窗口稳定后继续。")
+                        screenChanges = 0
+                    }
+                    let done = completed.isEmpty ? "刚才的操作尚未执行。" : "此前已完成：\(completed.joined(separator: " → "))。"
+                    message = "\(done)窗口位置已变化，请根据最新截图重新定位，继续原任务。"
+                    continue
+                }
+                screenChanges = 0
+                lastAction = (step, frame.preview, app, display, stalled)
+                try await Task.sleep(for: .milliseconds(220))
+                message = "本地已连续执行 \(completed.count) 步（\(completed.joined(separator: " → "))）。请检查最新画面，完成后回答用户。"
+                continue
+            }
             if step.needsConfirmation {
                 if [.click, .doubleClick, .rightClick, .drag, .scroll].contains(step.action) {
-                    let p = try Desktop.location(x: step.x, y: step.y, on: display)
+                    let p = try await Desktop.refinedLocation(for: step, app: app, frame: frame, on: display)
                     mark(step, point: p, on: display)
                 }
                 try await askUser(.confirm, "确认执行「\(step.label)」？")
                 epoch = userActivity
             }
             status = step.label
-            guard try await execute(step, app: app, epoch: epoch, on: display) else {
+            guard try await execute(step, app: app, epoch: epoch, on: display, frame: frame) else {
                 screenChanges += 1
                 if screenChanges >= 2 {
                     try await askUser(.resume, "目标窗口正在切换屏幕，请等窗口稳定后继续。")
@@ -841,7 +912,8 @@ final class Qingyu: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     // A changed display invalidates the plan. Return false before posting any events so we can replan.
-    private func execute(_ step: Step, app: NSRunningApplication, epoch: Int, on display: NSScreen) async throws -> Bool {
+    private func execute(_ step: Step, app: NSRunningApplication, epoch: Int,
+                         on display: NSScreen, frame: ScreenFrame?) async throws -> Bool {
         func check() throws {
             try Task.checkCancellation()
             if epoch != userActivity || activeField { throw Notice("检测到手动操作，已停止。") }
@@ -862,7 +934,8 @@ final class Qingyu: NSObject, NSApplicationDelegate, NSWindowDelegate {
         case .key:
             try Desktop.key(step.key ?? "")
         default:
-            let p = try Desktop.location(x: step.x, y: step.y, on: display)
+            let p = try await Desktop.refinedLocation(for: step, app: app, frame: frame, on: display)
+            try check()
             panel.ignoresMouseEvents = true
             do {
                 try await Desktop.pointer(step, at: p, on: display, check: check) { feedback in
