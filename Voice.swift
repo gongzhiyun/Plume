@@ -1,16 +1,22 @@
 @preconcurrency import AVFoundation
+import CoreMedia
+import Speech
 import os
 
-/// Streams 16 kHz mono PCM in memory with a short pre-roll ring buffer and adaptive endpointing.
-/// Zero temp files and zero mic stop/restart overhead between phrases.
+/// Streams 16 kHz mono PCM in memory with pre-roll ring buffer, adaptive endpointing,
+/// and macOS 26 native on-device SpeechAnalyzer/SpeechTranscriber streaming ASR.
+/// Zero temp files, zero third-party deps, and instant L0/L1 voice dispatch with automatic WAV fallback.
 @MainActor
 final class Voice {
     var level: (Float) -> Void = { _ in }
     var phrase: (Data) -> Void = { _ in }
+    var transcribedPhrase: ((String, Data) -> Void)?
+    var speechStarted: (() -> Void)?
     var failed: (String) -> Void = { _ in }
 
     private var engine: AVAudioEngine?
     private var processor: Processor?
+    private var localASR: LocalTranscriber?
     private var configObserver: NSObjectProtocol?
     private var restartTask: Task<Void, Never>?
 
@@ -34,9 +40,19 @@ final class Voice {
         }
 
         if hwFormat.channelCount > 2 { converter.channelMap = [0] }
+        let asr = LocalTranscriber()
         let proc = Processor(
             converter: converter,
             targetFormat: targetFormat,
+            onSpeechStart: { [weak self] source in
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.processor === source else { return }
+                    self.speechStarted?()
+                }
+            },
+            onAudioChunk: { buffer in
+                asr.feed(buffer)
+            },
             onLevel: { [weak self] source, val in
                 DispatchQueue.main.async { [weak self] in
                     guard let self, self.processor === source else { return }
@@ -46,10 +62,20 @@ final class Voice {
             onPhrase: { [weak self] source, wav in
                 DispatchQueue.main.async { [weak self] in
                     guard let self, self.processor === source else { return }
-                    self.phrase(wav)
+                    let localText = asr.consumeTranscript()
+                    if let localText, !localText.isEmpty, let handler = self.transcribedPhrase {
+                        handler(localText, wav)
+                    } else {
+                        self.phrase(wav)
+                    }
                 }
             }
         )
+        asr.onPartialUpdate = { [weak proc] text in
+            proc?.setFastEndpoint(FastPlane.looksLikeInstantCommand(text))
+        }
+        asr.start(inputFormat: targetFormat)
+        localASR = asr
 
         let tapFrames = AVAudioFrameCount(max(512, Int(hwFormat.sampleRate * 0.05)))
         input.installTap(onBus: 0, bufferSize: tapFrames, format: hwFormat) { buffer, _ in
@@ -113,6 +139,8 @@ final class Voice {
             NotificationCenter.default.removeObserver(observer)
             configObserver = nil
         }
+        localASR?.stop()
+        localASR = nil
         processor?.deactivate()
         processor = nil
         if let audioEngine = engine {
@@ -148,20 +176,171 @@ final class Voice {
     }
 }
 
+private final class LocalTranscriber: @unchecked Sendable {
+    private struct State {
+        var stopped = false
+        var ready = false
+        var continuation: AsyncStream<AnalyzerInput>.Continuation?
+        var committed = ""
+        var volatile = ""
+        var converter: AVAudioConverter?
+        var targetFormat: AVAudioFormat?
+    }
+
+    private let state = OSAllocatedUnfairLock(initialState: State())
+    private var runTask: Task<Void, Never>?
+    var onPartialUpdate: (@Sendable (String) -> Void)?
+
+    func start(inputFormat: AVAudioFormat) {
+        let onPartial = onPartialUpdate
+        runTask = Task.detached(priority: .userInitiated) { [weak self] in
+            guard let self else { return }
+            let installed = await SpeechTranscriber.installedLocales
+            let preferred = [Locale(identifier: "zh-Hans-CN"), Locale(identifier: "zh-CN"), Locale.current, Locale(identifier: "en-US")]
+            var chosen: Locale?
+            for cand in preferred {
+                if let match = installed.first(where: { $0.language.languageCode == cand.language.languageCode }) {
+                    chosen = match
+                    break
+                }
+            }
+            guard let locale = chosen ?? installed.first else {
+                Perf.log.info("local_asr status=no_installed_locale")
+                return
+            }
+            let transcriber = SpeechTranscriber(
+                locale: locale,
+                transcriptionOptions: [],
+                reportingOptions: [.volatileResults, .fastResults],
+                attributeOptions: []
+            )
+            let analyzer = SpeechAnalyzer(modules: [transcriber])
+            let bestFormat = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber], considering: inputFormat) ?? inputFormat
+            let converter = (bestFormat == inputFormat) ? nil : AVAudioConverter(from: inputFormat, to: bestFormat)
+
+            let (stream, continuation) = AsyncStream<AnalyzerInput>.makeStream(bufferingPolicy: .bufferingNewest(64))
+            let shouldRun = self.state.withLock { s -> Bool in
+                guard !s.stopped else { return false }
+                s.continuation = continuation
+                s.targetFormat = bestFormat
+                s.converter = converter
+                s.ready = true
+                return true
+            }
+            guard shouldRun else {
+                continuation.finish()
+                return
+            }
+            Perf.log.info("local_asr status=started locale=\(locale.identifier, privacy: .public)")
+
+            let reader = Task.detached(priority: .userInitiated) { [weak self] in
+                do {
+                    for try await result in transcriber.results {
+                        guard let self else { break }
+                        let piece = String(result.text.characters).trimmingCharacters(in: .whitespacesAndNewlines)
+                        let combined: String = self.state.withLock { s in
+                            if result.isFinal {
+                                if !piece.isEmpty { s.committed += piece }
+                                s.volatile = ""
+                            } else {
+                                s.volatile = piece
+                            }
+                            return (s.committed + s.volatile).trimmingCharacters(in: .whitespacesAndNewlines)
+                        }
+                        if !combined.isEmpty { onPartial?(combined) }
+                    }
+                } catch {
+                    // Best-effort on-device ASR; falls back to WAV seamlessly.
+                }
+            }
+
+            do {
+                try await analyzer.start(inputSequence: stream)
+            } catch {
+                self.state.withLock { $0.ready = false }
+            }
+            reader.cancel()
+        }
+    }
+
+    func feed(_ pcm16kBuffer: AVAudioPCMBuffer) {
+        let (cont, converter, targetFormat) = state.withLock { s -> (AsyncStream<AnalyzerInput>.Continuation?, AVAudioConverter?, AVAudioFormat?) in
+            guard !s.stopped, s.ready else { return (nil, nil, nil) }
+            return (s.continuation, s.converter, s.targetFormat)
+        }
+        guard let cont else { return }
+        let format = targetFormat ?? pcm16kBuffer.format
+        let frameCount = pcm16kBuffer.frameLength
+        guard frameCount > 0 else { return }
+
+        let sendBuffer: AVAudioPCMBuffer
+        if let converter {
+            let ratio = format.sampleRate / pcm16kBuffer.format.sampleRate
+            let cap = AVAudioFrameCount(ceil(Double(frameCount) * ratio)) + 32
+            guard let out = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: cap) else { return }
+            var used = false
+            var convErr: NSError?
+            let st = converter.convert(to: out, error: &convErr) { _, outStatus in
+                if used { outStatus.pointee = .noDataNow; return nil }
+                used = true
+                outStatus.pointee = .haveData
+                return pcm16kBuffer
+            }
+            guard convErr == nil, st != .error, out.frameLength > 0 else { return }
+            sendBuffer = out
+        } else {
+            guard let copy = AVAudioPCMBuffer(pcmFormat: pcm16kBuffer.format, frameCapacity: frameCount) else { return }
+            copy.frameLength = frameCount
+            if let src = pcm16kBuffer.int16ChannelData?[0], let dst = copy.int16ChannelData?[0] {
+                memcpy(dst, src, Int(frameCount) * MemoryLayout<Int16>.size)
+            }
+            sendBuffer = copy
+        }
+        cont.yield(AnalyzerInput(buffer: sendBuffer))
+    }
+
+    func consumeTranscript() -> String? {
+        state.withLock { s in
+            let text = (s.committed + s.volatile).trimmingCharacters(in: .whitespacesAndNewlines)
+            s.committed = ""
+            s.volatile = ""
+            return text.isEmpty ? nil : text
+        }
+    }
+
+    func stop() {
+        let cont = state.withLock { s -> AsyncStream<AnalyzerInput>.Continuation? in
+            s.stopped = true
+            s.ready = false
+            let c = s.continuation
+            s.continuation = nil
+            return c
+        }
+        cont?.finish()
+        runTask?.cancel()
+        runTask = nil
+    }
+}
+
 private final class Processor: @unchecked Sendable {
     private static let sampleRate = 16000.0
     private static let preRollMax = 5600       // 0.35s leading context
     private static let maxSamples = 16000 * 45 // 45s safety cap
-    private static let hangoverSeconds = 0.50
+    private static let defaultHangover = 0.45
+    private static let fastHangover = 0.19     // Dynamic fast endpoint for unambiguous L0/L1 commands
     private static let keepTailSamples = 2400  // 0.15s trailing context
 
     private let lock = OSAllocatedUnfairLock()
     private let converter: AVAudioConverter
     private let targetFormat: AVAudioFormat
+    private let onSpeechStart: @Sendable (Processor) -> Void
+    private let onAudioChunk: @Sendable (AVAudioPCMBuffer) -> Void
     private let onLevel: @Sendable (Processor, Float) -> Void
     private let onPhrase: @Sendable (Processor, Data) -> Void
 
     private var active = true
+    private var fastEndpoint = false
+    private var notifiedSpeechStart = false
     private var noiseFloor: Float = -52
     private var output: AVAudioPCMBuffer?
     private var loudSamples = 0
@@ -175,13 +354,21 @@ private final class Processor: @unchecked Sendable {
 
     init(converter: AVAudioConverter,
          targetFormat: AVAudioFormat,
+         onSpeechStart: @escaping @Sendable (Processor) -> Void,
+         onAudioChunk: @escaping @Sendable (AVAudioPCMBuffer) -> Void,
          onLevel: @escaping @Sendable (Processor, Float) -> Void,
          onPhrase: @escaping @Sendable (Processor, Data) -> Void) {
         self.converter = converter
         self.targetFormat = targetFormat
+        self.onSpeechStart = onSpeechStart
+        self.onAudioChunk = onAudioChunk
         self.onLevel = onLevel
         self.onPhrase = onPhrase
         self.speech.reserveCapacity(16000 * 6)
+    }
+
+    func setFastEndpoint(_ enabled: Bool) {
+        lock.withLock { fastEndpoint = enabled }
     }
 
     func deactivate() {
@@ -189,14 +376,14 @@ private final class Processor: @unchecked Sendable {
     }
 
     func process(_ inputBuffer: AVAudioPCMBuffer) {
-        let (emittedLevel, captured): (Float?, [Int16]?) = lock.withLock {
-            guard active, inputBuffer.frameLength > 0, inputBuffer.format == converter.inputFormat else { return (nil, nil) }
+        let (emittedLevel, captured, startedSpeech): (Float?, [Int16]?, Bool) = lock.withLock {
+            guard active, inputBuffer.frameLength > 0, inputBuffer.format == converter.inputFormat else { return (nil, nil, false) }
             let ratio = targetFormat.sampleRate / inputBuffer.format.sampleRate
             let outCapacity = AVAudioFrameCount(ceil(Double(inputBuffer.frameLength) * ratio)) + 32
             if (output?.frameCapacity ?? 0) < outCapacity {
                 output = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: outCapacity)
             }
-            guard let outBuffer = output else { return (nil, nil) }
+            guard let outBuffer = output else { return (nil, nil, false) }
             outBuffer.frameLength = 0
 
             var consumed = false
@@ -211,12 +398,15 @@ private final class Processor: @unchecked Sendable {
                 return inputBuffer
             }
             guard convError == nil, status != .error, outBuffer.frameLength > 0,
-                  let ptr = outBuffer.int16ChannelData?[0] else { return (nil, nil) }
+                  let ptr = outBuffer.int16ChannelData?[0] else { return (nil, nil, false) }
+
+            onAudioChunk(outBuffer)
 
             let count = Int(outBuffer.frameLength)
             // Bound the analysis window to 10 ms even when a device delivers long buffers.
             var power: Float = -120
             var phrase: [Int16]?
+            var didStartSpeech = false
             for offset in stride(from: 0, to: count, by: 160) {
                 let samples = UnsafeBufferPointer(start: ptr + offset, count: min(160, count - offset))
                 var energy = 0.0
@@ -225,6 +415,10 @@ private final class Processor: @unchecked Sendable {
                 let db = Float(20 * log10(max(rms, 1e-6)))
                 power = max(power, db)
                 if let captured = consume(samples, power: db) { phrase = captured }
+                if inSpeech && !notifiedSpeechStart {
+                    notifiedSpeechStart = true
+                    didStartSpeech = true
+                }
             }
             let lvl = min(1, max(0, (power + 55) / 38))
             var levelOut: Float?
@@ -233,9 +427,10 @@ private final class Processor: @unchecked Sendable {
                 levelOut = lvl
             }
 
-            return (levelOut, phrase)
+            return (levelOut, phrase, didStartSpeech)
         }
 
+        if startedSpeech { onSpeechStart(self) }
         if let emittedLevel { onLevel(self, emittedLevel) }
         if let captured { onPhrase(self, Voice.makeWAV(samples: captured)) }
     }
@@ -279,7 +474,8 @@ private final class Processor: @unchecked Sendable {
             }
         }
 
-        if inSpeech && (silenceDuration >= Self.hangoverSeconds || speech.count >= Self.maxSamples) {
+        let targetHangover = fastEndpoint ? Self.fastHangover : Self.defaultHangover
+        if inSpeech && (silenceDuration >= targetHangover || speech.count >= Self.maxSamples) {
             let excessSilence = max(0, Int(silenceDuration * Self.sampleRate) - Self.keepTailSamples)
             let trim = min(excessSilence, max(0, speech.count - 1600))
             if trim > 0 { speech.removeLast(trim) }
@@ -288,6 +484,8 @@ private final class Processor: @unchecked Sendable {
             rollIndex = 0
             rollFull = false
             inSpeech = false
+            notifiedSpeechStart = false
+            fastEndpoint = false
             loudSamples = 0
             silenceDuration = 0
             return captured

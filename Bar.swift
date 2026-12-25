@@ -96,7 +96,6 @@ private struct GlideOverlay: View {
 
             ZStack(alignment: .topLeading) {
                 Canvas { [trail = model.trail, ripples = model.ripples] context, _ in
-                    // Tapered glowing comet ribbon (seam-free)
                     var live: [(point: CGPoint, life: Double)] = []
                     live.reserveCapacity(trail.count)
                     for sample in trail {
@@ -142,7 +141,6 @@ private struct GlideOverlay: View {
                         }
                     }
 
-                    // Click / scroll ripples
                     for ripple in ripples {
                         let age = now - ripple.time
                         guard age >= 0, age < ClickRipple.lifetime else { continue }
@@ -210,8 +208,9 @@ struct Mark: View {
                 Circle().stroke(.cyan, lineWidth: 3).frame(width: 20, height: 20).position(end)
             }
             if [.circle, .click, .doubleClick, .rightClick, .drag].contains(step.action) {
+                let ringColor = step.needsConfirmation ? Color.red : Color(red: 0.06, green: 0.61, blue: 1)
                 Ellipse().stroke(.white, lineWidth: 6)
-                    .overlay(Ellipse().stroke(Color(red: 0.06, green: 0.61, blue: 1), lineWidth: 3.5))
+                    .overlay(Ellipse().stroke(ringColor, lineWidth: 3.5))
                     .shadow(color: .black.opacity(0.22), radius: 3)
                     .frame(width: size.width, height: size.height)
                     .position(target)
@@ -313,8 +312,6 @@ private struct DragArea: NSViewRepresentable {
     func updateNSView(_ view: Handle, context: Context) {}
 }
 
-// Isolated subviews keep high-frequency updates (audio level, hover, streaming status)
-// from re-evaluating the entire Bar view tree.
 private struct CompactPointer: View {
     let app: Qingyu
     var body: some View {
@@ -347,12 +344,69 @@ private struct CloseBadge: View {
     }
 }
 
+private struct PlanProgressCard: View {
+    let plan: [Subgoal]
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            ForEach(plan) { sg in
+                HStack(spacing: 6) {
+                    Image(systemName: iconName(for: sg.status))
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(iconColor(for: sg.status))
+                    Text(sg.title)
+                        .font(.system(size: 12, weight: sg.status == .active ? .semibold : .regular))
+                        .foregroundStyle(sg.status == .done ? .secondary : .primary)
+                        .strikethrough(sg.status == .done)
+                        .lineLimit(1)
+                }
+            }
+        }
+        .frame(width: 280, alignment: .leading)
+        .padding(.horizontal, 14).padding(.vertical, 10)
+        .glassEffect(.regular, in: .rect(cornerRadius: 18))
+    }
+
+    private func iconName(for status: Subgoal.Status) -> String {
+        switch status {
+        case .done: return "checkmark.circle.fill"
+        case .active: return "arrow.right.circle.fill"
+        case .pending: return "circle"
+        case .blocked: return "exclamationmark.triangle.fill"
+        }
+    }
+
+    private func iconColor(for status: Subgoal.Status) -> Color {
+        switch status {
+        case .done: return .green
+        case .active: return .cyan
+        case .pending: return .secondary
+        case .blocked: return .orange
+        }
+    }
+}
+
 private struct ResultBubble: View {
     let app: Qingyu
+    @State private var copied = false
+
+    private var isRichDelivery: Bool {
+        app.status.count >= 48 || app.status.contains("\n") || app.status.contains("**") || app.status.contains("- ")
+    }
+
+    private var renderedText: Text {
+        if !app.running, let md = try? AttributedString(
+            markdown: app.status,
+            options: AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        ) {
+            return Text(md)
+        }
+        return Text(app.status)
+    }
+
     var body: some View {
         if !app.status.isEmpty {
             Group {
-                if !app.streamingAnswer && app.status.count < 19 && !app.status.contains("\n") {
+                if !app.streamingAnswer && !isRichDelivery && app.status.count < 22 {
                     HStack(spacing: 8) {
                         if app.running && !app.streamingAnswer { ProgressView().controlSize(.small) }
                         Text(app.status).textSelection(.enabled)
@@ -360,19 +414,43 @@ private struct ResultBubble: View {
                     .font(.system(size: 13, weight: .medium)).padding(.horizontal, 15).padding(.vertical, 8)
                     .glassEffect(.regular, in: .capsule)
                 } else {
-                    ViewThatFits(in: .vertical) {
-                        Text(app.status).fixedSize(horizontal: false, vertical: true)
-                        ScrollView { Text(app.status).frame(maxWidth: .infinity, alignment: .leading) }
-                            .defaultScrollAnchor(.bottom)
+                    VStack(alignment: .leading, spacing: 8) {
+                        ViewThatFits(in: .vertical) {
+                            renderedText.fixedSize(horizontal: false, vertical: true)
+                            ScrollView { renderedText.frame(maxWidth: .infinity, alignment: .leading) }
+                                .defaultScrollAnchor(app.running ? .bottom : .top)
+                        }
+                        .font(.system(size: 13.5)).lineSpacing(3.5).textSelection(.enabled)
+                        .frame(width: isRichDelivery ? 360 : 300, alignment: .leading)
+                        .frame(maxHeight: isRichDelivery ? 320 : 245)
+
+                        if !app.running && isRichDelivery {
+                            HStack(spacing: 10) {
+                                Button {
+                                    app.copyStatusToClipboard()
+                                    copied = true
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { copied = false }
+                                } label: {
+                                    Label(copied ? "已复制" : "复制结果", systemImage: copied ? "checkmark" : "doc.on.doc")
+                                        .font(.system(size: 11.5, weight: .medium))
+                                }
+                                .foregroundStyle(.secondary)
+                                Spacer()
+                                Button { app.togglePinResult() } label: {
+                                    Image(systemName: app.pinnedResult ? "pin.fill" : "pin")
+                                        .font(.system(size: 11, weight: .medium))
+                                        .foregroundStyle(app.pinnedResult ? Color.accentColor : .secondary)
+                                }
+                                .help(app.pinnedResult ? "取消固定" : "固定卡片不自动消失")
+                            }
+                        }
                     }
-                    .font(.system(size: 14)).lineSpacing(3).textSelection(.enabled)
-                    .frame(width: 300, alignment: .leading).frame(maxHeight: 245)
                     .padding(.horizontal, 16).padding(.vertical, 13)
                     .glassEffect(.regular, in: .rect(cornerRadius: 22))
                 }
             }
             .overlay(alignment: .topTrailing) {
-                if !app.running && app.bubbleHover {
+                if !app.running && (app.bubbleHover || app.pinnedResult) {
                     Button { app.clearStatus() } label: {
                         Image(systemName: "xmark").font(.system(size: 9, weight: .bold))
                             .frame(width: 19, height: 19).glassEffect(.regular, in: .circle)
@@ -389,13 +467,29 @@ private struct ResultBubble: View {
 struct Bar: View {
     @Bindable var app: Qingyu
     @FocusState private var editing: Bool
+    @State private var showPlanList = false
 
     private var dragArea: some View { DragArea(app: app) }
 
     var body: some View {
         VStack(spacing: 6) {
+            if app.recordingDemo {
+                HStack(spacing: 8) {
+                    Circle().fill(.red).frame(width: 8, height: 8)
+                    Text("录制演示中（\(app.demoStepCount) 步）").font(.system(size: 12.5, weight: .medium))
+                    Button("完成并保存") { app.finishDemoRecordingPrompt() }
+                        .font(.system(size: 12, weight: .semibold))
+                        .padding(.horizontal, 10).frame(height: 24)
+                        .foregroundStyle(.white).background(Color.accentColor, in: .capsule)
+                    Button("取消") { app.cancelDemoRecording() }
+                        .font(.system(size: 12)).foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 13).padding(.vertical, 7)
+                .glassEffect(.regular, in: .capsule)
+            }
+
             if app.compact {
-                let label = app.running ? app.status : "正在听"
+                let label = app.running ? (app.taskProgressText ?? app.status) : "正在听"
                 VStack(spacing: -3) {
                     CompactPointer(app: app)
                         .overlay(dragArea)
@@ -404,7 +498,15 @@ struct Bar: View {
                             Text(label).lineLimit(1)
                                 .contentTransition(.opacity)
                                 .animation(.easeOut(duration: 0.12), value: label)
-                                .frame(minWidth: app.running ? 91 : nil, maxWidth: 230).fixedSize()
+                                .frame(minWidth: app.running ? 96 : nil, maxWidth: 255).fixedSize()
+                        }
+                        if app.running && !app.taskPlan.isEmpty {
+                            Button { showPlanList.toggle() } label: {
+                                Image(systemName: showPlanList ? "list.bullet.circle.fill" : "list.bullet.circle")
+                                    .font(.system(size: 15))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .help("查看任务计划进度")
                         }
                         stopButton
                     }
@@ -413,11 +515,18 @@ struct Bar: View {
                     .glassEffect(.regular, in: .capsule)
                 }
                 .onTapGesture { app.focus() }
+
+                if showPlanList && app.running && !app.taskPlan.isEmpty {
+                    PlanProgressCard(plan: app.taskPlan)
+                }
             } else {
                 field
                 if let prompt = app.prompt {
                     promptView(prompt)
                 } else {
+                    if app.running && !app.taskPlan.isEmpty && !app.streamingAnswer {
+                        PlanProgressCard(plan: app.taskPlan)
+                    }
                     ResultBubble(app: app)
                 }
             }
@@ -434,6 +543,7 @@ struct Bar: View {
         }
         .onChange(of: app.activeField) { _, active in editing = active }
         .onChange(of: editing) { _, new in if new { app.activeField = true } }
+        .onChange(of: app.running) { _, isRunning in if !isRunning { showPlanList = false } }
     }
 
     var field: some View {
@@ -450,7 +560,7 @@ struct Bar: View {
             .overlay(dragArea)
             .help("按住拖动轻羽")
             .accessibilityLabel("拖动轻羽")
-            TextField("轻羽", text: $app.draft)
+            TextField(app.running ? "随时插话纠偏…" : "轻羽", text: $app.draft)
                 .textFieldStyle(.plain).font(.system(size: 16, weight: .medium))
                 .focused($editing).onSubmit { app.submit() }
                 .accessibilityLabel("问轻羽")
@@ -465,7 +575,7 @@ struct Bar: View {
             if !app.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 Button { app.submit() } label: {
                     Image(systemName: "arrow.up.circle.fill").font(.system(size: 25)).foregroundStyle(.primary)
-                }.help("发送  ↩").accessibilityLabel("发送")
+                }.help(app.running ? "实时纠偏  ↩" : "发送  ↩").accessibilityLabel("发送")
             } else if app.running || app.listening {
                 stopButton
             }
@@ -503,16 +613,38 @@ struct Bar: View {
         VStack(alignment: .leading, spacing: 10) {
             Text(app.status).font(.system(size: 13, weight: .medium)).lineSpacing(2)
                 .fixedSize(horizontal: false, vertical: true)
-            HStack {
-                Button(app.running ? "停止" : "仅文字") { app.dismissPrompt() }
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Button(app.buttonTitle) { app.accept() }
-                    .fontWeight(.medium).padding(.horizontal, 12).frame(height: 28)
-                    .foregroundStyle(.white).background(Color.accentColor, in: .capsule)
-            }.font(.system(size: 13))
+            if prompt == .clarify && !app.clarifyOptions.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(app.clarifyOptions, id: \.self) { opt in
+                        Button {
+                            app.chooseClarifyOption(opt)
+                        } label: {
+                            HStack {
+                                Text(opt).font(.system(size: 13, weight: .medium))
+                                Spacer()
+                                Image(systemName: "chevron.right").font(.system(size: 11)).foregroundStyle(.secondary)
+                            }
+                            .padding(.horizontal, 12).padding(.vertical, 7)
+                            .background(Color.primary.opacity(0.08), in: .rect(cornerRadius: 12))
+                        }
+                    }
+                }
+                HStack {
+                    Button("取消") { app.dismissPrompt() }.foregroundStyle(.secondary)
+                    Spacer()
+                }.font(.system(size: 12.5))
+            } else {
+                HStack {
+                    Button(app.running ? "停止" : "仅文字") { app.dismissPrompt() }
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button(app.buttonTitle) { app.accept() }
+                        .fontWeight(.medium).padding(.horizontal, 12).frame(height: 28)
+                        .foregroundStyle(.white).background(prompt == .confirm ? Color.red : Color.accentColor, in: .capsule)
+                }.font(.system(size: 13))
+            }
         }
-        .frame(width: 284).padding(.horizontal, 17).padding(.vertical, 13)
+        .frame(width: 300).padding(.horizontal, 17).padding(.vertical, 13)
         .glassEffect(.regular, in: .rect(cornerRadius: 23))
     }
 }

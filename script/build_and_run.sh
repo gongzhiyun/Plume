@@ -25,7 +25,7 @@ CONTENTS="$BUILD/Contents"
 BIN="$CONTENTS/MacOS/Qingyu"
 RES="$CONTENTS/Resources"
 mkdir -p "$CONTENTS/MacOS" "$RES/.agents/agents"
-swiftc -swift-version 5 -target "${ARCH}-apple-macosx26.0" -O -whole-module-optimization "$ROOT"/*.swift -o "$BIN"
+swiftc -swift-version 5 -target "${ARCH}-apple-macosx26.0" -O -whole-module-optimization -lsqlite3 "$ROOT"/*.swift -o "$BIN"
 cp "$ROOT/qingyu-bar.md" "$RES/.agents/agents/"
 cp "$ROOT/轻羽.icns" "$RES/"
 cat > "$CONTENTS/Info.plist" <<PLIST
@@ -46,9 +46,13 @@ cat > "$CONTENTS/Info.plist" <<PLIST
   <key>LSUIElement</key><true/>
   <key>NSPrincipalClass</key><string>NSApplication</string>
   <key>NSHighResolutionCapable</key><true/>
-  <key>NSMicrophoneUsageDescription</key><string>轻羽会将语音指令发送给 Antigravity 的 Hydrogen。</string>
-  <key>NSScreenCaptureUsageDescription</key><string>轻羽按你的要求将当前屏幕截图发给 Antigravity 的 Hydrogen，用于回答问题、标注或操作。</string>
-  <key>NSAccessibilityUsageDescription</key><string>按你的指令点击、滚动和输入，双按 Esc 随时停止。</string>
+  <key>NSMicrophoneUsageDescription</key><string>轻羽会将语音指令用于理解你的桌面操作需求。</string>
+  <key>NSScreenCaptureUsageDescription</key><string>轻羽按你的要求将当前屏幕画面与 SoM 标注发给 Antigravity，用于问答、标注与桌面操作。</string>
+  <key>NSAccessibilityUsageDescription</key><string>按你的指令点击、滚动、触发原生控件与输入文字，双按 Esc 随时停止。</string>
+  <key>NSAppleEventsUsageDescription</key><string>轻羽通过浏览器与系统应用语义桥读取标签页、网页正文或创建备忘录与邮件草稿，以显著提升任务完成度。</string>
+  <key>NSCalendarsFullAccessUsageDescription</key><string>按你的指令查看或添加日历日程。</string>
+  <key>NSRemindersFullAccessUsageDescription</key><string>按你的指令查看或添加提醒事项。</string>
+  <key>NSContactsUsageDescription</key><string>按你的指令查询联系人信息以消除收件人歧义。</string>
 </dict>
 </plist>
 PLIST
@@ -57,6 +61,15 @@ if [[ "$SIGNING_IDENTITY" != "-" && -n "$SIGNING_TEAM_ID" ]]; then
   codesign --verify --strict -R="identifier \"${BUNDLE_ID}\" and anchor apple generic and certificate leaf[subject.OU] = \"${SIGNING_TEAM_ID}\"" "$BUILD"
 else
   codesign --verify --strict "$BUILD"
+fi
+
+if [[ "${1:-}" = "--selftest" ]]; then
+  "$BIN" --selftest
+  exit $?
+fi
+if [[ "${1:-}" = "--build-only" ]]; then
+  echo "Build & codesign verified: $BUILD"
+  exit 0
 fi
 
 # 编译、签名和验证全部成功后才替换正在使用的版本。

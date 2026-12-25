@@ -7,7 +7,7 @@
 [![Zero Dependencies](https://img.shields.io/badge/Dependencies-Zero-34C759)](#architecture)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-**Plume** is a lightweight, native macOS Liquid Glass floating AI assistant that sees your screen, listens to your voice, points out controls visually, and glides across your desktop to get things done — powered by **Google Antigravity (`agy acp`)** and **Gemini 4 Hydrogen Low**.
+**Plume** is a lightweight, native macOS Liquid Glass floating AI assistant that sees your screen, listens to your voice, points out controls visually, and glides across your desktop to get things done — powered by **Google Antigravity (`agy acp`)** and **Gemini Helium Low**.
 
 Built in pure SwiftUI + AppKit with **zero third-party dependencies** and ~2,000 lines of code, Plume compiles straight to a self-contained `.app` bundle via `swiftc` in seconds.
 
@@ -18,9 +18,9 @@ Built in pure SwiftUI + AppKit with **zero third-party dependencies** and ~2,000
 - **Native Liquid Glass Floating Bar** — A non-activating `NSPanel` that floats above all Spaces and full-screen apps without stealing focus, folds into a compact pill while working or listening, and remembers its relative screen anchor across displays.
 - **Multimodal Input (Text, Voice & Screen)** — Type naturally, toggle hands-free continuous voice (`⌘D`) with in-memory 16 kHz PCM WAV streaming (zero temp files, 0.35s pre-roll ring buffer, adaptive VAD endpointing, automatic Bluetooth route recovery), and share the active window's display on demand via `ScreenCaptureKit`.
 - **Skydive-Style Cursor Glide & Visual Overlays** — Cursor glides, drags, and pixel scrolling ease in and out in sync with the target display via `CADisplayLink`. The cursor follows a gentle quadratic Bézier curve. `TimelineView` and `Canvas` render a tapered cyan trail, an animated petal pointer, and click and scroll ripples that fade smoothly between steps. Visual guidance (`point`, `circle`, and floating glass `note` callouts) works without clicking.
-- **Faster desktop actions** — Plume keeps a sandboxed `agy acp` process warm. It handles explicit app launches and Chrome homepage requests locally. With screen sharing and control enabled, it can also handle explicit navigation shortcuts and quoted text for a focused input field locally. The model receives a JPEG up to 1152 pixels on the long edge. Plume keeps the larger capture for local Vision OCR and uses Accessibility (AX) to check focus and align clicks.
+- **Faster & More Accurate Desktop Actions** — Plume keeps a sandboxed `agy acp` process warm and runs an on-demand `SCStream` frame buffer while visible so captures start with near-zero delay and post-action rounds proceed on the first visual or AX state change. Unambiguous app launches, URLs, common shortcuts, scrolling, cursor clicks, and quoted text execute locally in milliseconds with no model call. Multi-step actions stream line-by-line (NDJSON) so step 1 starts gliding while the model is still generating later steps. In parallel with capture, Plume reads the active window title and a bounded Accessibility (AX) list of visible interactive controls (including icon-only buttons) with exact normalized coordinates; supports 1:1 high-res `inspect` zoom crops from a 1920px local frame, proximity-weighted Vision OCR, AX title short-circuiting, structured execution receipts, and automatic escalation from `gemini-helium-low` to `gemini-helium-medium` when a step stalls or needs recovery.
 - **Auto-Dismissing Result Bubbles** — Action completions, short notices, and Q&A replies fade away automatically based on reading length, pause while hovered so you can read or copy text, and can be dismissed anytime via `×` or `Esc`.
-- **Privacy & Safety First** — Password managers are excluded from screen capture; terminals, script tools, password managers, System Settings automation, and secure input fields are strictly blocked; screen content is treated as untrusted data; irreversible high-risk actions require confirmation; manual clicks/scrolls/keys yield immediately, and double-tapping `Esc` stops everything instantly.
+- **Privacy & Safety First** — Password managers are excluded from screen capture; terminals, script tools, and password managers remain strictly blocked; user-requested System Settings changes and routine permission prompts run directly, while Touch ID / password sheets (`SecurityAgent` / secure input) pause cleanly for you to authenticate and resume; screen content is treated as untrusted data; irreversible high-risk actions require confirmation; manual clicks/scrolls/keys yield immediately, and double-tapping `Esc` stops everything instantly.
 
 ---
 
@@ -30,7 +30,7 @@ Built in pure SwiftUI + AppKit with **zero third-party dependencies** and ~2,000
 | :--- | :--- |
 | **OS** | macOS 26.0+ (uses Liquid Glass `.glassEffect`, `ScreenCaptureKit`, SwiftUI Observation) |
 | **Toolchain** | Xcode Command Line Tools (`swiftc`, `codesign`) |
-| **AI Runtime** | Official [Google Antigravity CLI](https://antigravity.google/) installed at `~/.local/bin/agy`, signed in with an account that has access to `gemini-4-hydrogen-low` |
+| **AI Runtime** | Official [Google Antigravity CLI](https://antigravity.google/) installed at `~/.local/bin/agy`, signed in with an account that has access to `gemini-helium-low` |
 
 ---
 
@@ -109,8 +109,9 @@ The bundled agent instruction ([qingyu-bar.md](qingyu-bar.md)) constrains the mo
 | `drag` | Smooth glide to start point + ease-in-out drag to `(x2, y2)` with glowing trail |
 | `scroll` | Smooth glide to target + pixel-smooth vertical scrolling (`dy`) |
 | `type` | Chunked Unicode text input into the currently focused field |
-| `key` | Whitelisted macOS shortcuts (`cmd+a/c/v/x/z/s/f/l/t/n/w/+/-/0`, `cmd+shift+z`, arrows, `return`, `tab`, `escape`, `delete`, etc.) |
-| `batch` | Plan up to six actions in one turn. After an initial `open`, only keyboard steps are allowed. Plume checks the active app and waits for a text field before typing. |
+| `key` | Whitelisted macOS shortcuts (`cmd+a/c/v/x/z/s/f/l/t/n/w/r/+/-/0/[/]`, `cmd+shift+z`, `cmd+shift+t`, `ctrl+tab`, `ctrl+shift+tab`, arrows, `return`, `shift+return`, `tab`, `escape`, `delete`, etc.) |
+| `inspect` | Crop a 1:1 high-resolution zoom region from the local 1920px capture when inspecting dense text or tiny controls |
+| Multi-line NDJSON (`batch`) | Stream up to six actions (one JSON object per line, or legacy `batch`) so each step executes as soon as its line arrives. After an initial `open`, only keyboard steps are allowed. Plume checks the active app and waits for a text field before typing. |
 | `wait` | Recheck loading screens at least one second after the previous observation, including model response time. |
 | `screen` | Ask the user to enable screen sharing when visual context is needed |
 
@@ -147,10 +148,10 @@ For requests that only ask for input events, `"actionOnly": true` on the outer a
 Plume is designed so that **only the local macOS UI can execute desktop actions**:
 
 1. **Sandboxed, Tool-Free ACP Process** — `agy acp` runs with `--sandbox --disable-telemetry --include-default-customizations=false` and `tools: []`. Any unexpected server tool call or permission request immediately terminates the subprocess.
-2. **Subscription-Only Auth** — Ambient API key environment variables (`GEMINI_API_KEY`, `GOOGLE_API_KEY`, `GOOGLE_APPLICATION_CREDENTIALS`, `GOOGLE_GENAI_USE_VERTEXAI`, `GOOGLE_GENAI_USE_GCA`) are cleared before spawning `agy`, and the session enforces `gemini-4-hydrogen-low`.
-3. **Sensitive App Isolation** — Password managers (`Keychain Access`, `Passwords`, `1Password`, `Bitwarden`, `SecurityAgent`) are excluded from `SCContentFilter` screenshots. Automation refuses to control password managers, terminals (`Terminal`, `iTerm`, `Ghostty`, `Warp`, `Kitty`, `Alacritty`, `WezTerm`), script runners (`Script Editor`, `Automator`, `Shortcuts`), System Settings, Plume itself, or any secure input field (`IsSecureEventInputEnabled()`).
-4. **High-Risk Confirmation** — Routine explicitly requested actions (clicking, typing, searching, pressing Return, sending requested messages, closing tabs) execute smoothly without nagging, while genuinely irreversible / financial / destructive actions (payments, purchases, transfers, permanent deletion, emptying trash, deleting/overwriting files, uninstalling, deleting accounts) require explicit user confirmation.
-5. **Instant Human Takeover & Loop Guards** — Any user click, drag, scroll, keypress, or foreground app switch pauses automation immediately. Repeated stalled steps (no visual diff in 160×100 preview after 2 attempts) or turns exceeding 18 steps stop automatically.
+2. **Subscription-Only Auth** — Ambient API key environment variables (`GEMINI_API_KEY`, `GOOGLE_API_KEY`, `GOOGLE_APPLICATION_CREDENTIALS`, `GOOGLE_GENAI_USE_VERTEXAI`, `GOOGLE_GENAI_USE_GCA`) are cleared before spawning `agy`, and the session enforces `gemini-helium-low`.
+3. **Sensitive App Isolation** — Password managers (`Keychain Access`, `Passwords`, `1Password`, `Bitwarden`, `SecurityAgent`) are excluded from `SCContentFilter` screenshots. Automation refuses to control password managers, terminals (`Terminal`, `iTerm`, `Ghostty`, `Warp`, `Kitty`, `Alacritty`, `WezTerm`), script runners (`Script Editor`, `Automator`, `Shortcuts`), and Plume itself. System Settings can be operated when requested; if macOS presents Touch ID / password authentication (`SecurityAgent`) or secure input (`IsSecureEventInputEnabled()`), Plume pauses cleanly so you can authenticate and click Continue without losing task context.
+4. **High-Risk Confirmation** — Routine explicitly requested actions (clicking, typing, searching, pressing Return, sending requested messages, closing tabs, changing System Settings) execute smoothly to completion without nagging, while genuinely irreversible / financial / destructive actions (payments, purchases, transfers, permanent deletion, emptying trash, deleting/overwriting files, uninstalling, deleting accounts) require explicit user confirmation.
+5. **Instant Human Takeover & Loop Guards** — Any user click, drag, scroll, or keypress pauses automation immediately, while app switches caused by Plume's own clicks seamlessly re-capture and continue. Repeated no-change clicks escalate to `gemini-helium-medium` for recovery, and long tasks pause after 25 rounds with a one-click Resume prompt that preserves conversation context.
 
 ---
 

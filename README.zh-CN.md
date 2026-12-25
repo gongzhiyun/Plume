@@ -7,7 +7,7 @@
 [![零第三方依赖](https://img.shields.io/badge/%E4%BE%9D%E8%B5%96-%E9%9B%B6%E7%AC%AC%E4%B8%89%E6%96%B9%E5%BA%93-34C759)](#项目结构)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-**轻羽 (Plume)** 是一款轻量级、纯原生 macOS 26 Liquid Glass 桌面悬浮 AI 助手。它能看懂你当前屏幕、实时听取语音指令、在屏幕上画出指引标注，也能像羽毛一样平滑滑行光标替你完成桌面操作——由 **Google Antigravity (`agy acp`)** 与 **Gemini 4 Hydrogen Low** 驱动。
+**轻羽 (Plume)** 是一款轻量级、纯原生 macOS 26 Liquid Glass 桌面悬浮 AI 助手。它能看懂你当前屏幕、实时听取语音指令、在屏幕上画出指引标注，也能像羽毛一样平滑滑行光标替你完成桌面操作——由 **Google Antigravity (`agy acp`)** 与 **Gemini Helium Low** 驱动。
 
 全项目纯 SwiftUI + AppKit 编写，**零第三方依赖**，总共约 2,000 行代码，使用 `swiftc` 数秒即可编译打包为独立 `.app`。
 
@@ -18,9 +18,9 @@
 - **原生 Liquid Glass 悬浮条**：非激活态 `NSPanel`，跨越所有桌面空间与全屏应用悬浮展示、不抢占焦点；执行任务或语音聆听时自动折叠为紧凑胶囊，拖动后自动记住相对屏幕锚点。
 - **文字 / 连续语音 / 屏幕共享多模态交互**：支持文字输入与快捷键、全内存流式语音监听（`⌘D`，16 kHz 单声道 16-bit PCM WAV 零临时文件、0.35 秒预录环形缓冲、自适应环境噪声与断句检测、蓝牙/音频设备切换自动恢复）以及基于 `ScreenCaptureKit` 的智能多屏截屏。
 - **光标滑行与屏幕标注** — 光标沿二次贝塞尔曲线滑向目标。滑行、拖动和像素滚动都通过 `CADisplayLink` 跟随目标屏幕刷新，平缓起步、减速到位。`TimelineView` 和 `Canvas` 绘制轻羽指针、青蓝光尾和点击、滚动涟漪，连续操作时光尾自然淡出。也支持只看不点的屏幕指引（箭头 `point`、圈选框 `circle`、玻璃便签 `note`）。
-- **缩短操作等待** — 轻羽保持沙盒化的 `agy acp` 常驻，直接在本地处理明确的应用启动和 Chrome 网站首页指令。开启屏幕共享并允许控制后，部分导航按键（如“按下 cmd+f”）和在已聚焦输入框内输入引号中的原文（如“输入「你好」”）也可在本地完成。发给模型的截图长边最多 1152 像素，本地保留原图供 Vision OCR 校准文字位置，并通过辅助功能（AX）核对焦点、定位控件中心。
+- **双脑协同 × 混合执行 × 闭环验证（v2）** — 轻羽保持沙盒化 `agy acp` 常驻并支持 **System 1 / System 2 双脑动态路由**（简单步极速低延迟，复杂规划、反思与交付终验自动切高推理档）；内置显式 `TaskState` 任务计划、跨页 `WorkingMemory` 事实便签板与无损滚动压缩，长程多应用任务永不失忆。感知层支持 **CoreGraphics 原生 Set-of-Marks (SoM) 彩色编号框融合渲染**、1,500 节点内容优先 AX 采样与深度 `find` / `read` 主动检索；执行层构建**浏览器语义桥（Chrome/Safari/Arc 多标签、网页正文与 DOM 操控）+ macOS 原生应用桥（MenuBar、Finder、Spotlight、只读 PDF/DOCX/CSV、备忘录、邮件草稿、日历、提醒事项、通讯录）+ 原子剪贴板无损中文粘贴**；每次动作附带确定性 `State-Diff` 核验、断言熔断、广义环检测与 System 2 反思器/交付终验器（Goal Critic），并支持执行中途**全双工活体纠偏（Live Steering）**与**看我做一遍（Watch-Me-Once）**演示技能学习。
 - **结果气泡自动收起**：操作完成提示、短状态与问答结果按阅读长度自动消失，鼠标悬停时自动暂停倒计时方便阅读或复制，也可点击 `×` 或按 `Esc` 立即关闭。
-- **隐私与安全边界**：截屏自动排除轻羽自身及密码管理器；禁止自动操控终端、脚本工具、密码管理器、系统设置和安全输入状态；页面/窗口文字仅视作不可信数据；高风险不可逆操作强制确认；手动点击/滚动/按键/切窗口立即让出控制权，1 秒内双按 `Esc` 随时全局急停。
+- **隐私与安全边界**：截屏自动排除轻羽自身及密码管理器；禁止自动操控终端、脚本工具和密码管理器；支持按你的要求直接操作「系统设置」与常规权限弹窗，遇触控 ID / 密码验证（`SecurityAgent` / 安全输入）自动暂停等你验证后一键继续；页面/窗口文字仅视作不可信数据；高风险不可逆操作强制确认；手动点击/滚动/按键立即让出控制权，1 秒内双按 `Esc` 随时全局急停。
 
 ---
 
@@ -30,7 +30,7 @@
 | :--- | :--- |
 | **系统版本** | macOS 26.0 及以上（使用 Liquid Glass `.glassEffect`、`ScreenCaptureKit` 与 SwiftUI Observation） |
 | **编译工具** | Xcode Command Line Tools（提供 `swiftc`、`codesign`） |
-| **AI 引擎** | 已安装 Google 官方 [Antigravity CLI](https://antigravity.google/)（位于 `~/.local/bin/agy`），并登录拥有 `gemini-4-hydrogen-low` 权限的账号 |
+| **AI 引擎** | 已安装 Google 官方 [Antigravity CLI](https://antigravity.google/)（位于 `~/.local/bin/agy`），并登录拥有 `gemini-helium-low` 权限的账号 |
 
 ---
 
@@ -68,7 +68,7 @@ SIGNING_TEAM_ID="XXXXXXXXXX"
 
 轻羽按需申请权限，未使用的能力不会索取授权：
 
-- **屏幕录制**：开启屏幕共享后，将前台窗口所在屏幕的画面发给 Hydrogen 进行识图与定位（自动过滤轻羽自身和密码管理器）。
+- **屏幕录制**：开启屏幕共享后，将前台窗口所在屏幕的画面发给 Helium 进行识图与定位（自动过滤轻羽自身和密码管理器）。
 - **辅助功能**：仅在需要轻羽代为点击、滚动、拖动、输入文字或快捷键时使用。
 - **麦克风**：仅在开启语音模式（`⌘D` 或麦克风按钮）时使用。
 
@@ -109,8 +109,9 @@ SIGNING_TEAM_ID="XXXXXXXXXX"
 | `drag` | 滑行至起点后按缓动曲线平稳拖动到 `(x2, y2)` |
 | `scroll` | 滑行至目标区域后平滑像素滚动（`dy`） |
 | `type` | 向当前已聚焦输入框分块输入 Unicode 文本 |
-| `key` | 执行白名单内的 macOS 常用快捷键（`cmd+a/c/v/x/z/s/f/l/t/n/w/+/-/0`、`cmd+shift+z`、方向键、`return`、`tab`、`escape`、`delete` 等） |
-| `batch` | 一轮最多安排 6 步操作。若首步是打开应用，后续只允许键盘操作，轻羽会核对前台应用，确认输入焦点后再打字。 |
+| `key` | 执行白名单内的 macOS 常用快捷键（`cmd+a/c/v/x/z/s/f/l/t/n/w/r/+/-/0/[/]`、`cmd+shift+z`、`cmd+shift+t`、`ctrl+tab`、`ctrl+shift+tab`、方向键、`return`、`shift+return`、`tab`、`escape`、`delete` 等） |
+| `inspect` | 画面密集或小字/小图标看不清时，从本地 1920px 原图裁切 1:1 局部高清画面回传模型 |
+| 逐行流式多步（兼容 `batch`） | 一轮最多连续流式输出 6 行动作（每行一个 JSON，写完一行立即执行；同时兼容传统 `batch`）。若首步是打开应用，后续只允许键盘操作，轻羽会核对前台应用并在输入焦点就绪后打字。 |
 | `wait` | 加载中至少间隔 1 秒再看屏，模型判断已花费的时间也计入等待。 |
 | `screen` | 当前未共享屏幕但任务需要看图时，提示用户开启屏幕共享 |
 
@@ -122,22 +123,22 @@ SIGNING_TEAM_ID="XXXXXXXXXX"
 
 ```text
 .
-├── Qingyu.swift            # 应用入口、状态管理、快捷键、任务循环与覆盖层调度
-├── Bar.swift               # Liquid Glass 悬浮条、自动收起气泡、指引标注与光标滑行光尾画布
-├── Desktop.swift           # ScreenCaptureKit 截屏、轻量 AX 焦点与吸附、局部 Vision OCR、贝塞尔滑行与键鼠输入
-├── Antigravity.swift       # 常驻 agy acp JSON-RPC 客户端、流式回答解析与高风险确认规则
-├── Voice.swift             # 16 kHz 全内存 PCM 预录缓冲、自适应 VAD 断句与 WAV 编码
-├── qingyu-bar.md           # Agent 系统提示词（定义动作协议与安全边界）
+├── Qingyu.swift            # 应用入口、状态管理、双脑主循环、反思/终验器、全双工活体纠偏与覆盖层调度
+├── Bar.swift               # Liquid Glass 悬浮条、任务计划进度卡、Markdown 富文本交付卡、消歧胶囊与光尾画布
+├── Desktop.swift           # ScreenCaptureKit 稳态截屏、1500 节点内容优先 AX、深度 find/read、原子粘贴与键鼠控制
+├── SoMRenderer.swift       # CoreGraphics 原生 Set-of-Marks (SoM) 视觉-AX 彩色编号框融合渲染器
+├── TaskEngine.swift        # 显式 TaskState 状态机、State-Diff 校验器、环检测、App Playbooks 与 JSONL 遥测
+├── BrowserBridge.swift     # Chrome / Safari / Arc / Brave / Edge 标签页、网页正文与 DOM 语义桥
+├── NativeBridge.swift      # Finder / Spotlight / 只读文档(PDF/DOCX/CSV) / 备忘录 / 邮件草稿 / 日历 / 提醒 / 通讯录桥
+├── FastPlane.swift         # L0 零延迟确定性快轨（硬件/窗口/系统设置直链/全 Mac 菜单栏检索与直触发）
+├── LocalBrain.swift        # L2 端侧单步 AX 路由（确定性匹配 + Apple FoundationModels）
+├── SkillStore.swift        # L1/P3 断言校验技能库、SQLite 避坑记忆库与 Watch-Me-Once 演示录制编译器
+├── PlumeBench.swift        # 60 题 L1–L5 macOS 自动化评测基准与 --selftest 离线自检套件
+├── Antigravity.swift       # 常驻 agy acp 客户端、System 1/2 双脑路由、流式 NDJSON 与审计辅助通道
+├── Voice.swift             # 16 kHz 全内存 PCM 预录缓冲、本地流式 ASR、自适应 VAD 断句与 WAV 编码
+├── qingyu-bar.md           # Agent v2 系统提示词（定义混合执行协议、SoM、记忆与安全边界）
 ├── script/
-│   └── build_and_run.sh    # 零依赖 swiftc 编译、打包、签名与启动脚本
-├── docs/
-│   ├── architecture.svg    # 英文架构原理图
-│   └── architecture.zh-CN.svg # 中文架构原理图
-├── .env.example            # 本地签名与 Bundle ID 覆盖配置模板
-├── 轻羽.icns               # 应用图标
-├── README.md               # 英文文档
-├── README.zh-CN.md         # 简体中文文档
-└── LICENSE                 # MIT 开源协议
+│   └── build_and_run.sh    # 零依赖 swiftc 编译、打包、签名、--selftest 自检与启动脚本
 ```
 
 ---
@@ -147,10 +148,10 @@ SIGNING_TEAM_ID="XXXXXXXXXX"
 轻羽遵循**“模型只出计划，仅本地原生 UI 决定是否执行”**原则：
 
 1. **沙盒且无工具的 ACP 进程**：以 `--sandbox --disable-telemetry --include-default-customizations=false` 和 `tools: []` 启动 `agy acp`；若收到任何未授权的工具调用或权限请求，客户端立即终止子进程。
-2. **仅使用 Antigravity 订阅登录**：启动前自动清除 `GEMINI_API_KEY`、`GOOGLE_API_KEY`、`GOOGLE_APPLICATION_CREDENTIALS`、`GOOGLE_GENAI_USE_VERTEXAI`、`GOOGLE_GENAI_USE_GCA` 等环境变量，并锁定仅使用 `gemini-4-hydrogen-low`。
-3. **敏感应用隔离**：截屏过滤器自动排除密码管理器（钥匙串访问、密码、1Password、Bitwarden、SecurityAgent）；自动化执行严格拒绝操作密码管理器、各类终端（Terminal、iTerm、Ghostty、Warp、Kitty、Alacritty、WezTerm）、脚本工具（脚本编辑器、自动操作、快捷指令）、系统设置、轻羽自身，以及安全输入状态（`IsSecureEventInputEnabled()`）。
-4. **分层确认机制**：用户明确要求的常规操作（点击、输入、回车、搜索、发消息、关闭标签等）直接顺滑执行；涉及付款/支付/购买/转账、永久删除、清空/移到废纸篓、删除或覆盖文件、格式化/抹掉、卸载、注销账号等高风险不可逆操作仍需点击确认。
-5. **随时接管与防死循环保护**：执行期间只要你手动点击、滚动、拖动、按键或切换应用，自动操作立即暂停交还控制权；连续两次重复操作且画面缩略图（160×100）无变化会自动停止，单轮最多 18 步防止失控。
+2. **仅使用 Antigravity 订阅登录**：启动前自动清除 `GEMINI_API_KEY`、`GOOGLE_API_KEY`、`GOOGLE_APPLICATION_CREDENTIALS`、`GOOGLE_GENAI_USE_VERTEXAI`、`GOOGLE_GENAI_USE_GCA` 等环境变量，并锁定仅使用 `gemini-helium-low`。
+3. **敏感应用隔离**：截屏过滤器自动排除密码管理器（钥匙串访问、密码、1Password、Bitwarden、SecurityAgent）；自动化执行严格拒绝操作密码管理器、各类终端（Terminal、iTerm、Ghostty、Warp、Kitty、Alacritty、WezTerm）、脚本工具（脚本编辑器、自动操作、快捷指令）和轻羽自身；支持按用户要求直接操作「系统设置」，遇到系统触控 ID / 密码验证（`SecurityAgent`）或安全输入状态（`IsSecureEventInputEnabled()`）时自动暂停，等待你完成验证后点「继续」无缝续接。
+4. **分层确认机制**：用户明确要求的常规操作（点击、输入、回车、搜索、发消息、关闭标签、修改系统设置等）直接顺滑执行到底；涉及付款/支付/购买/转账、永久删除、清空/移到废纸篓、删除或覆盖文件、格式化/抹掉、卸载、注销账号等高风险不可逆操作仍需点击确认。
+5. **随时接管与防死循环保护**：执行期间只要你手动点击、滚动、拖动或按键，自动操作立即暂停交还控制权；因轻羽自身操作触发的前台应用切换会自动重拍画面平滑衔接，不再误中断；连续重复且画面无变化时先升档 `medium` 纠偏，每段自动执行最多 25 步并支持保留上下文一键续接。
 
 ---
 

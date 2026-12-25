@@ -142,8 +142,8 @@
   <path d="M 418 112 H 446 A 12 12 0 0 1 458 124 V 222" fill="none" stroke="#5A8DEE" stroke-width="1.8" stroke-linecap="round"/>
   <path d="M 452.5 215 L 458 223 L 463.5 215" fill="none" stroke="#5A8DEE" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
 
-  <!-- ==================== 2. HYDROGEN LOW CLOUD ==================== -->
-  <text x="518" y="96" fill="#F4F7FC" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'PingFang SC', 'Helvetica Neue', sans-serif" font-size="18" font-weight="700">Hydrogen Low</text>
+  <!-- ==================== 2. HELIUM LOW CLOUD ==================== -->
+  <text x="518" y="96" fill="#F4F7FC" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'PingFang SC', 'Helvetica Neue', sans-serif" font-size="18" font-weight="700">Helium Low</text>
   <text x="518" y="120" fill="#8E9BB0" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'PingFang SC', 'Helvetica Neue', sans-serif" font-size="13">Locates UI targets</text>
   <text x="518" y="140" fill="#8E9BB0" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'PingFang SC', 'Helvetica Neue', sans-serif" font-size="13">Verifies screen results</text>
 
@@ -291,12 +291,12 @@
   <text x="604" y="343" text-anchor="middle" fill="#F4A862" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'PingFang SC', 'Helvetica Neue', sans-serif" font-size="12.5" font-weight="500">Click Coords</text>
   <text x="604" y="360" text-anchor="middle" fill="#F4A862" font-family="'SF Mono', Menlo, Monaco, Consolas, monospace" font-size="12" font-weight="500">(718, 398)</text>
 
-  <!-- agy CLI -> Hydrogen Low (Blue: Invoke Model) -->
+  <!-- agy CLI -> Helium Low (Blue: Invoke Model) -->
   <line x1="744" y1="246" x2="744" y2="156" stroke="#5A8DEE" stroke-width="1.8" stroke-linecap="round"/>
   <path d="M 738.5 164 L 744 155 L 749.5 164" fill="none" stroke="#5A8DEE" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
   <text x="732" y="188" text-anchor="end" fill="#6AA0F8" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'PingFang SC', 'Helvetica Neue', sans-serif" font-size="12.5" font-weight="500">Invoke Model</text>
 
-  <!-- Hydrogen Low -> agy CLI (Orange: Action JSON) -->
+  <!-- Helium Low -> agy CLI (Orange: Action JSON) -->
   <line x1="792" y1="156" x2="792" y2="250" stroke="#F29D52" stroke-width="1.8" stroke-linecap="round"/>
   <path d="M 786.5 242 L 792 251 L 797.5 242" fill="none" stroke="#F29D52" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
   <text x="804" y="188" text-anchor="start" fill="#F4A862" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'PingFang SC', 'Helvetica Neue', sans-serif" font-size="12.5" font-weight="500">Action JSON</text>
