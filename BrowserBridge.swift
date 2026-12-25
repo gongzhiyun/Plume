@@ -21,12 +21,6 @@ enum BrowserBridge {
         let active: Bool
     }
 
-    private static let sensitiveHostKeywords = [
-        "bank", "alipay", "paypal", "stripe", "checkout", "pay.", "billing",
-        "1password", "bitwarden", "icloud.com/passwords", "accounts.google.com/signin",
-        "login.microsoftonline", "appleid.apple.com"
-    ]
-
     static func browserKind(for bundleID: String?) -> BrowserKind? {
         switch (bundleID ?? "").lowercased() {
         case "com.google.chrome": return .chromium(appName: "Google Chrome")
@@ -41,11 +35,6 @@ enum BrowserBridge {
 
     static func isSupportedBrowser(_ app: NSRunningApplication?) -> Bool {
         browserKind(for: app?.bundleIdentifier) != nil
-    }
-
-    private static func isSensitiveURL(_ url: String) -> Bool {
-        let lower = url.lowercased()
-        return sensitiveHostKeywords.contains { lower.contains($0) }
     }
 
     private static func runAppleScript(_ source: String, timeoutMs: Int = 1400) async -> (output: String?, error: String?) {
@@ -340,9 +329,6 @@ enum BrowserBridge {
         guard let kind = browserKind(for: app?.bundleIdentifier) else {
             return .failure(Notice("当前前台不是受支持的浏览器。"))
         }
-        if let meta = await currentURLAndTitle(for: app?.bundleIdentifier), isSensitiveURL(meta.url) {
-            return .failure(Notice("当前为敏感支付/账号页面，出于隐私安全禁止读取网页 DOM，请以画面操作并在必要时由用户确认。"))
-        }
         let maxBodyChars = (scope == "full") ? 7000 : 3800
         let js = """
         (function() {
@@ -362,8 +348,6 @@ enum BrowserBridge {
             for (const el of nodes) {
                 if (interactive.length >= 65) break;
                 if (!isVis(el)) continue;
-                const type = (el.getAttribute('type') || '').toLowerCase();
-                if (type === 'password') continue;
                 const r = el.getBoundingClientRect();
                 const inView = r.bottom >= 0 && r.top <= window.innerHeight + 120;
                 if (!inView && interactive.length >= 35) continue;
@@ -405,9 +389,6 @@ enum BrowserBridge {
         guard let kind = browserKind(for: app?.bundleIdentifier) else {
             return .failure(Notice("当前前台不是受支持的浏览器。"))
         }
-        if let meta = await currentURLAndTitle(for: app?.bundleIdentifier), isSensitiveURL(meta.url) {
-            return .failure(Notice("敏感页面禁止自动 DOM 注入，请改用常规确认操作。"))
-        }
         let actionOp = jsStringLiteral((op ?? (value != nil ? "setValue" : "click")).lowercased())
         let jsSel = jsStringLiteral(selector ?? "")
         let jsVal = jsStringLiteral(value ?? "")
@@ -432,8 +413,6 @@ enum BrowserBridge {
                 }
             }
             if (!el) return 'ERR:未找到目标 DOM 元素';
-            const type = (el.getAttribute('type') || '').toLowerCase();
-            if (type === 'password') return 'ERR:禁止操作密码输入框';
             el.scrollIntoView({block:'center', inline:'center', behavior:'instant'});
             if (op === 'scroll' || op === 'scrolltotext') {
                 return 'OK:已滚动至「' + (el.innerText || '').trim().slice(0, 30) + '」';

@@ -401,11 +401,6 @@ enum FastPlane {
 
     nonisolated private static let menuCache = OSAllocatedUnfairLock(initialState: MenuCacheState())
 
-    private static let destructiveMenuKeywords = [
-        "删除", "抹掉", "清空", "废纸篓", "卸载", "注销", "退出", "关机", "重启", "睡眠", "锁定屏幕",
-        "付款", "支付", "购买", "转账", "delete", "erase", "empty trash", "quit", "shut down", "restart"
-    ]
-
     nonisolated private static func normalizeMenuText(_ raw: String) -> String {
         raw.replacingOccurrences(of: "…", with: "")
             .replacingOccurrences(of: "...", with: "")
@@ -482,7 +477,7 @@ enum FastPlane {
 
     /// Background prefetch of the frontmost app's full AXMenuBar (called while typing/speaking).
     static func prefetchMenuBar(for app: NSRunningApplication?) {
-        guard Desktop.canControl, !IsSecureEventInputEnabled(), let app,
+        guard Desktop.canControl, let app,
               app.processIdentifier != getpid(),
               !Desktop.isAuthOrPrivate(app) else { return }
         let pid = app.processIdentifier
@@ -509,7 +504,6 @@ enum FastPlane {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let needle = normalizeMenuText(cleaned)
         guard needle.count >= 2 else { return nil }
-        if destructiveMenuKeywords.contains(where: { needle.contains($0) }) { return nil }
 
         try Desktop.checkTarget(app)
         let pid = app.processIdentifier
@@ -541,7 +535,6 @@ enum FastPlane {
             chosen = nil
         }
         guard let target = chosen else { return nil }
-        if destructiveMenuKeywords.contains(where: { target.normalized.contains($0) }) { return nil }
 
         let ok: Bool = await withCheckedContinuation { cont in
             DispatchQueue.global(qos: .userInitiated).async {

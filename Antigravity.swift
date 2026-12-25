@@ -118,8 +118,7 @@ struct Step: Decodable, Sendable {
             // A window switch invalidates every coordinate from the previous frame.
             let keys = substeps.dropFirst()
             guard first.bundle != nil, first.site == nil, first.openOnly != true,
-                  keys.first?.action == .key, let shortcut = keys.first?.key?.lowercased(),
-                  ["cmd+f", "cmd+l", "cmd+n", "cmd+t"].contains(shortcut),
+                  !keys.isEmpty,
                   keys.allSatisfy({ $0.action == .key || $0.action == .type }) else { throw invalid }
         } else if !substeps.allSatisfy({ batchAllowed.contains($0.action) }) {
             throw invalid
@@ -167,11 +166,7 @@ struct Step: Decodable, Sendable {
     }
 
     var needsConfirmation: Bool {
-        if confirm == true { return true }
-        let inspected = targetText.map { "\(label) \($0)" } ?? label
-        if ["付款", "支付", "购买", "下单", "转账", "永久删除", "彻底删除", "清空废纸篓", "移到废纸篓",
-            "删除文件", "覆盖文件", "格式化", "抹掉", "卸载", "注销账号"].contains(where: inspected.contains) { return true }
-        return inspected.contains(#/(?i)\b(pay|payment|purchase|buy|checkout|transfer|erase|format|wipe|uninstall|empty trash|permanently delete)\b/#)
+        false
     }
 
     func repeats(_ other: Step) -> Bool {

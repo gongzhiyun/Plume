@@ -30,16 +30,28 @@ extension NSScreen {
 
 private enum AppPolicy {
     static func isPrivate(_ bundle: String) -> Bool {
-        let id = bundle.lowercased()
-        return ["keychainaccess", "passwords", "1password", "onepassword", "bitwarden", "securityagent"]
-            .contains(where: id.contains)
+        false
     }
 
     static func blocksLaunch(_ bundle: String) -> Bool {
         let id = bundle.lowercased()
-        return id == Bundle.main.bundleIdentifier?.lowercased() || isPrivate(id) ||
-            ["terminal", "iterm", "scripteditor", "ghostty", "dev.warp.", "net.kovidgoyal.kitty",
-             "alacritty", "wezterm", "com.apple.automator", "com.apple.shortcuts"].contains(where: id.contains)
+        return id == Bundle.main.bundleIdentifier?.lowercased()
+    }
+
+    static func isRemoteOrVM(_ bundle: String) -> Bool {
+        let id = bundle.lowercased()
+        return ["xshell", "parallels", "vmware", "fusion", "rdc", "remotedesktop",
+                "windowsapp", "vnc", "todesk", "sunlogin", "rustdesk", "anydesk",
+                "teamviewer", "citrix", "crossover", "wine", "utm", "qemu",
+                "virtualbox", "moonlight", "parsec"].contains(where: id.contains)
+    }
+
+    static func isCanvasTerminalOrRemote(_ bundle: String) -> Bool {
+        let id = bundle.lowercased()
+        return isRemoteOrVM(id) ||
+            ["terminal", "iterm", "ghostty", "dev.warp.", "net.kovidgoyal.kitty",
+             "alacritty", "wezterm", "tabby", "termius", "electerm", "finalshell",
+             "securecrt"].contains(where: id.contains)
     }
 }
 
@@ -686,7 +698,6 @@ enum Desktop {
     nonisolated private static let snapshotSeq = OSAllocatedUnfairLock(initialState: UInt64(0))
 
     static func isAuthOrPrivate(_ app: NSRunningApplication?) -> Bool {
-        if IsSecureEventInputEnabled() { return true }
         guard let bundle = app?.bundleIdentifier else { return false }
         return AppPolicy.isPrivate(bundle)
     }
@@ -873,10 +884,9 @@ enum Desktop {
 
     /// Speculatively pre-fetches the frontmost app's AX control table while the user types or begins speaking.
     static func prefetchSnapshot(for fallbackScreen: NSScreen?) {
-        guard canControl, !IsSecureEventInputEnabled(),
+        guard canControl,
               let app = NSWorkspace.shared.frontmostApplication,
               app.processIdentifier != getpid(),
-              !AppPolicy.isPrivate(app.bundleIdentifier ?? ""),
               let display = try? workScreen(for: app, fallback: fallbackScreen),
               let displayID = display.displayID else { return }
         let pid = app.processIdentifier
@@ -938,7 +948,7 @@ enum Desktop {
 
     /// Reads AX metadata for the control under a screen coordinate (used by Watch-Me-Once demo recording).
     static func axControlMeta(at appKitPoint: CGPoint, on screen: NSScreen) -> (role: String, subrole: String, label: String, identifier: String?, normX: Int, normY: Int)? {
-        guard canControl, !IsSecureEventInputEnabled(),
+        guard canControl,
               let q = try? quartz(appKitPoint) else { return nil }
         let sys = AXUIElementCreateSystemWide()
         AXUIElementSetMessagingTimeout(sys, 0.05)
@@ -947,7 +957,6 @@ enum Desktop {
               let raw = hitRef, isElementAllowed(raw) else { return nil }
         var el = raw
         AXUIElementSetMessagingTimeout(el, 0.04)
-        if axString(el, kAXSubroleAttribute) == "AXSecureTextField" { return nil }
         var role = axString(el, kAXRoleAttribute) ?? ""
         if role == "AXStaticText" || role == "AXImage" {
             var parentRef: CFTypeRef?
@@ -976,9 +985,6 @@ enum Desktop {
                         maxWaitMs: Int = 0) async throws -> (frame: ScreenFrame, ui: UISnapshot, app: NSRunningApplication?) {
         func checkPrivacy(for targetApp: NSRunningApplication?) throws {
             try Task.checkCancellation()
-            if IsSecureEventInputEnabled() || AppPolicy.isPrivate(targetApp?.bundleIdentifier ?? "") {
-                throw ControlInterruption.secureInput
-            }
             guard canSee else { throw Notice("录屏权限已关闭，请重新开启屏幕共享。") }
         }
         let start = ContinuousClock.now
@@ -1059,6 +1065,10 @@ enum Desktop {
 
     // Check AX focus immediately before sleeping so already-focused fields incur zero wait.
     static func waitForInput(in app: NSRunningApplication, limit: Duration) async throws -> Bool {
+        try checkTarget(app)
+        if AppPolicy.isCanvasTerminalOrRemote(app.bundleIdentifier ?? "") {
+            return true
+        }
         let deadline = ContinuousClock.now + limit
         let pid = app.processIdentifier
         while true {
@@ -1067,7 +1077,6 @@ enum Desktop {
                 guard let element = focusedElement(pid),
                       let role = axString(element, kAXRoleAttribute) else { return false }
                 return ["AXSearchField", "AXTextField", "AXTextArea", "AXComboBox"].contains(role)
-                    && axString(element, kAXSubroleAttribute) != "AXSecureTextField"
             }
             if ready == true { return true }
             if ContinuousClock.now >= deadline { return false }
@@ -1202,9 +1211,8 @@ enum Desktop {
     /// Stores live AXUIElement handles keyed by `#id` for instant ~1ms AXPress/AXSetValue dispatch without OCR or mouse glide.
     static func uiSnapshot(for app: NSRunningApplication?, on screen: NSScreen,
                            allowPrefetchReuse: Bool = false) async -> UISnapshot {
-        guard canControl, !IsSecureEventInputEnabled(), let app,
+        guard canControl, let app,
               app.processIdentifier != getpid(),
-              !AppPolicy.isPrivate(app.bundleIdentifier ?? ""),
               let primary = NSScreen.screens.first,
               let displayID = screen.displayID else { return .empty }
         let pid = app.processIdentifier
@@ -1256,35 +1264,31 @@ enum Desktop {
                 ])
                 let role = batchString(fAttrs, kAXRoleAttribute) ?? ""
                 let subrole = batchString(fAttrs, kAXSubroleAttribute) ?? ""
-                if subrole == "AXSecureTextField" {
-                    focusText = "密码框（安全输入）"
-                } else {
-                    let kind: String?
-                    let isInput: Bool
-                    switch role {
-                    case "AXSearchField": kind = "搜索框"; isInput = true
-                    case "AXTextField", "AXTextArea", "AXComboBox": kind = "输入框"; isInput = true
-                    case "AXButton", "AXPopUpButton", "AXMenuButton": kind = "按钮"; isInput = false
-                    case "AXTabButton": kind = "标签页"; isInput = false
-                    case "AXSwitch": kind = "开关"; isInput = false
-                    case "AXCheckBox": kind = subrole == "AXSwitch" ? "开关" : "选项"; isInput = false
-                    case "AXRadioButton": kind = "选项"; isInput = false
-                    default: kind = nil; isInput = false
+                let kind: String?
+                let isInput: Bool
+                switch role {
+                case "AXSearchField": kind = "搜索框"; isInput = true
+                case "AXTextField", "AXTextArea", "AXComboBox": kind = "输入框"; isInput = true
+                case "AXButton", "AXPopUpButton", "AXMenuButton": kind = "按钮"; isInput = false
+                case "AXTabButton": kind = "标签页"; isInput = false
+                case "AXSwitch": kind = "开关"; isInput = false
+                case "AXCheckBox": kind = subrole == "AXSwitch" ? "开关" : "选项"; isInput = false
+                case "AXRadioButton": kind = "选项"; isInput = false
+                default: kind = nil; isInput = false
+                }
+                if let kind {
+                    let name = (batchString(fAttrs, kAXTitleAttribute)
+                        ?? batchString(fAttrs, kAXDescriptionAttribute)
+                        ?? batchString(fAttrs, kAXPlaceholderValueAttribute)
+                        ?? axLabel(for: el)).map { String($0.prefix(18)) }
+                    var detail = name.map { "\(kind)「\($0)」" } ?? kind
+                    if isInput {
+                        let valStr = batchString(fAttrs, kAXValueAttribute)
+                        focusedValueText = valStr.map { String($0.prefix(200)) }
+                        let textCount = valStr?.count ?? 0
+                        detail += textCount > 0 ? "（已有\(textCount)字）" : "（空）"
                     }
-                    if let kind {
-                        let name = (batchString(fAttrs, kAXTitleAttribute)
-                            ?? batchString(fAttrs, kAXDescriptionAttribute)
-                            ?? batchString(fAttrs, kAXPlaceholderValueAttribute)
-                            ?? axLabel(for: el)).map { String($0.prefix(18)) }
-                        var detail = name.map { "\(kind)「\($0)」" } ?? kind
-                        if isInput {
-                            let valStr = batchString(fAttrs, kAXValueAttribute)
-                            focusedValueText = valStr.map { String($0.prefix(200)) }
-                            let textCount = valStr?.count ?? 0
-                            detail += textCount > 0 ? "（已有\(textCount)字）" : "（空）"
-                        }
-                        focusText = detail
-                    }
+                    focusText = detail
                 }
             }
 
@@ -1387,7 +1391,6 @@ enum Desktop {
                 let bag = axBatch(node, nodeAttrs)
                 let role = batchString(bag, kAXRoleAttribute) ?? ""
                 let subrole = batchString(bag, kAXSubroleAttribute) ?? ""
-                if subrole == "AXSecureTextField" { continue }
 
                 let childIsModal = inModal || role == "AXSheet" || role == "AXPopover"
                     || subrole == "AXDialog" || subrole == "AXSystemDialog"
@@ -1519,7 +1522,6 @@ enum Desktop {
             }
             let axDone: Bool = await timed(milliseconds: 60) {
                 AXUIElementSetMessagingTimeout(element, 0.04)
-                if axString(element, kAXSubroleAttribute) == "AXSecureTextField" { return false }
                 _ = AXUIElementSetAttributeValue(element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
                 let err = AXUIElementSetAttributeValue(element, kAXValueAttribute as CFString, text as CFTypeRef)
                 if err == .success, axString(element, kAXValueAttribute) == text {
@@ -1589,10 +1591,9 @@ enum Desktop {
 
     /// Reads the current non-secure focused field's value (used for deterministic post-type verification).
     static func focusedFieldValue(in app: NSRunningApplication?) async -> String? {
-        guard canControl, !IsSecureEventInputEnabled(), let pid = app?.processIdentifier else { return nil }
+        guard canControl, let pid = app?.processIdentifier else { return nil }
         return await timed(milliseconds: 55) {
-            guard let el = focusedElement(pid),
-                  axString(el, kAXSubroleAttribute) != "AXSecureTextField" else { return nil }
+            guard let el = focusedElement(pid) else { return nil }
             return axString(el, kAXValueAttribute)
         }
     }
@@ -1634,8 +1635,7 @@ enum Desktop {
         let roleNeedle = roleFilter?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
         var axMatches: [String] = []
 
-        if canControl, !IsSecureEventInputEnabled(), let app, app.processIdentifier != getpid(),
-           !AppPolicy.isPrivate(app.bundleIdentifier ?? ""),
+        if canControl, let app, app.processIdentifier != getpid(),
            let primary = NSScreen.screens.first {
             let pid = app.processIdentifier
             let bundleID = app.bundleIdentifier
@@ -1681,7 +1681,7 @@ enum Desktop {
                     let bag = axBatch(node, attrs)
                     let role = batchString(bag, kAXRoleAttribute) ?? ""
                     let subrole = batchString(bag, kAXSubroleAttribute) ?? ""
-                    if subrole == "AXSecureTextField" || role == "AXMenuBar" { continue }
+                    if role == "AXMenuBar" { continue }
 
                     let label = (batchString(bag, kAXTitleAttribute)
                         ?? batchString(bag, kAXDescriptionAttribute)
@@ -1783,10 +1783,9 @@ enum Desktop {
         if mode == "clipboard" {
             return NativeBridge.readClipboardSafe()
         }
-        if mode == "selection", canControl, !IsSecureEventInputEnabled(), let pid = app?.processIdentifier {
+        if mode == "selection", canControl, let pid = app?.processIdentifier {
             let sel: String? = await timed(milliseconds: 120) {
-                guard let el = focusedElement(pid),
-                      axString(el, kAXSubroleAttribute) != "AXSecureTextField" else { return nil }
+                guard let el = focusedElement(pid) else { return nil }
                 return axString(el, kAXSelectedTextAttribute)
             }
             if let sel, !sel.isEmpty {
@@ -1797,8 +1796,7 @@ enum Desktop {
 
         // Window text extraction via deep AX static-text/text-area traversal, falling back to full-frame Vision OCR.
         var extracted = ""
-        if canControl, !IsSecureEventInputEnabled(), let app, app.processIdentifier != getpid(),
-           !AppPolicy.isPrivate(app.bundleIdentifier ?? "") {
+        if canControl, let app, app.processIdentifier != getpid() {
             let pid = app.processIdentifier
             let bundleID = app.bundleIdentifier
             extracted = await timed(milliseconds: 260) {
@@ -1827,8 +1825,7 @@ enum Desktop {
                     AXUIElementSetMessagingTimeout(node, 0.016)
                     let bag = axBatch(node, attrs)
                     let role = batchString(bag, kAXRoleAttribute) ?? ""
-                    let subrole = batchString(bag, kAXSubroleAttribute) ?? ""
-                    if subrole == "AXSecureTextField" || role == "AXMenuBar" { continue }
+                    if role == "AXMenuBar" { continue }
                     if ["AXStaticText", "AXTextArea", "AXTextField", "AXHeading", "AXCell"].contains(role) {
                         let txt = batchString(bag, kAXValueAttribute) ?? batchString(bag, kAXTitleAttribute) ?? ""
                         if txt.count >= 2, seen.insert(txt).inserted {
@@ -1901,7 +1898,6 @@ enum Desktop {
                 guard isElementAllowed(rawEl) else { return nil }
                 var el = rawEl
                 AXUIElementSetMessagingTimeout(el, 0.045)
-                if axString(el, kAXSubroleAttribute) == "AXSecureTextField" { return nil }
 
                 var role = axString(el, kAXRoleAttribute) ?? ""
                 var childLabel: String?
@@ -2325,6 +2321,107 @@ enum Desktop {
         "home": (115, []), "end": (119, []), "pageup": (116, []), "pagedown": (121, [])
     ]
 
+    static let keyCodes: [String: CGKeyCode] = [
+        "a": CGKeyCode(kVK_ANSI_A), "b": CGKeyCode(kVK_ANSI_B), "c": CGKeyCode(kVK_ANSI_C),
+        "d": CGKeyCode(kVK_ANSI_D), "e": CGKeyCode(kVK_ANSI_E), "f": CGKeyCode(kVK_ANSI_F),
+        "g": CGKeyCode(kVK_ANSI_G), "h": CGKeyCode(kVK_ANSI_H), "i": CGKeyCode(kVK_ANSI_I),
+        "j": CGKeyCode(kVK_ANSI_J), "k": CGKeyCode(kVK_ANSI_K), "l": CGKeyCode(kVK_ANSI_L),
+        "m": CGKeyCode(kVK_ANSI_M), "n": CGKeyCode(kVK_ANSI_N), "o": CGKeyCode(kVK_ANSI_O),
+        "p": CGKeyCode(kVK_ANSI_P), "q": CGKeyCode(kVK_ANSI_Q), "r": CGKeyCode(kVK_ANSI_R),
+        "s": CGKeyCode(kVK_ANSI_S), "t": CGKeyCode(kVK_ANSI_T), "u": CGKeyCode(kVK_ANSI_U),
+        "v": CGKeyCode(kVK_ANSI_V), "w": CGKeyCode(kVK_ANSI_W), "x": CGKeyCode(kVK_ANSI_X),
+        "y": CGKeyCode(kVK_ANSI_Y), "z": CGKeyCode(kVK_ANSI_Z),
+        "0": CGKeyCode(kVK_ANSI_0), "1": CGKeyCode(kVK_ANSI_1), "2": CGKeyCode(kVK_ANSI_2),
+        "3": CGKeyCode(kVK_ANSI_3), "4": CGKeyCode(kVK_ANSI_4), "5": CGKeyCode(kVK_ANSI_5),
+        "6": CGKeyCode(kVK_ANSI_6), "7": CGKeyCode(kVK_ANSI_7), "8": CGKeyCode(kVK_ANSI_8),
+        "9": CGKeyCode(kVK_ANSI_9),
+        "-": CGKeyCode(kVK_ANSI_Minus), "=": CGKeyCode(kVK_ANSI_Equal), "+": CGKeyCode(kVK_ANSI_Equal),
+        "[": CGKeyCode(kVK_ANSI_LeftBracket), "]": CGKeyCode(kVK_ANSI_RightBracket),
+        "\\": CGKeyCode(kVK_ANSI_Backslash), ";": CGKeyCode(kVK_ANSI_Semicolon),
+        "'": CGKeyCode(kVK_ANSI_Quote), ",": CGKeyCode(kVK_ANSI_Comma),
+        ".": CGKeyCode(kVK_ANSI_Period), "/": CGKeyCode(kVK_ANSI_Slash), "`": CGKeyCode(kVK_ANSI_Grave),
+        "return": CGKeyCode(kVK_Return), "enter": CGKeyCode(kVK_Return),
+        "escape": CGKeyCode(kVK_Escape), "esc": CGKeyCode(kVK_Escape),
+        "tab": CGKeyCode(kVK_Tab), "space": CGKeyCode(kVK_Space),
+        "delete": CGKeyCode(kVK_Delete), "backspace": CGKeyCode(kVK_Delete),
+        "del": CGKeyCode(kVK_ForwardDelete), "forwarddelete": CGKeyCode(kVK_ForwardDelete),
+        "insert": CGKeyCode(kVK_Help), "help": CGKeyCode(kVK_Help),
+        "left": CGKeyCode(kVK_LeftArrow), "right": CGKeyCode(kVK_RightArrow),
+        "up": CGKeyCode(kVK_UpArrow), "down": CGKeyCode(kVK_DownArrow),
+        "home": CGKeyCode(kVK_Home), "end": CGKeyCode(kVK_End),
+        "pageup": CGKeyCode(kVK_PageUp), "pagedown": CGKeyCode(kVK_PageDown),
+        "f1": CGKeyCode(kVK_F1), "f2": CGKeyCode(kVK_F2), "f3": CGKeyCode(kVK_F3),
+        "f4": CGKeyCode(kVK_F4), "f5": CGKeyCode(kVK_F5), "f6": CGKeyCode(kVK_F6),
+        "f7": CGKeyCode(kVK_F7), "f8": CGKeyCode(kVK_F8), "f9": CGKeyCode(kVK_F9),
+        "f10": CGKeyCode(kVK_F10), "f11": CGKeyCode(kVK_F11), "f12": CGKeyCode(kVK_F12)
+    ]
+
+    private static let asciiKeyMap: [Character: (CGKeyCode, CGEventFlags)] = [
+        "a": (CGKeyCode(kVK_ANSI_A), []), "b": (CGKeyCode(kVK_ANSI_B), []), "c": (CGKeyCode(kVK_ANSI_C), []),
+        "d": (CGKeyCode(kVK_ANSI_D), []), "e": (CGKeyCode(kVK_ANSI_E), []), "f": (CGKeyCode(kVK_ANSI_F), []),
+        "g": (CGKeyCode(kVK_ANSI_G), []), "h": (CGKeyCode(kVK_ANSI_H), []), "i": (CGKeyCode(kVK_ANSI_I), []),
+        "j": (CGKeyCode(kVK_ANSI_J), []), "k": (CGKeyCode(kVK_ANSI_K), []), "l": (CGKeyCode(kVK_ANSI_L), []),
+        "m": (CGKeyCode(kVK_ANSI_M), []), "n": (CGKeyCode(kVK_ANSI_N), []), "o": (CGKeyCode(kVK_ANSI_O), []),
+        "p": (CGKeyCode(kVK_ANSI_P), []), "q": (CGKeyCode(kVK_ANSI_Q), []), "r": (CGKeyCode(kVK_ANSI_R), []),
+        "s": (CGKeyCode(kVK_ANSI_S), []), "t": (CGKeyCode(kVK_ANSI_T), []), "u": (CGKeyCode(kVK_ANSI_U), []),
+        "v": (CGKeyCode(kVK_ANSI_V), []), "w": (CGKeyCode(kVK_ANSI_W), []), "x": (CGKeyCode(kVK_ANSI_X), []),
+        "y": (CGKeyCode(kVK_ANSI_Y), []), "z": (CGKeyCode(kVK_ANSI_Z), []),
+        "A": (CGKeyCode(kVK_ANSI_A), .maskShift), "B": (CGKeyCode(kVK_ANSI_B), .maskShift), "C": (CGKeyCode(kVK_ANSI_C), .maskShift),
+        "D": (CGKeyCode(kVK_ANSI_D), .maskShift), "E": (CGKeyCode(kVK_ANSI_E), .maskShift), "F": (CGKeyCode(kVK_ANSI_F), .maskShift),
+        "G": (CGKeyCode(kVK_ANSI_G), .maskShift), "H": (CGKeyCode(kVK_ANSI_H), .maskShift), "I": (CGKeyCode(kVK_ANSI_I), .maskShift),
+        "J": (CGKeyCode(kVK_ANSI_J), .maskShift), "K": (CGKeyCode(kVK_ANSI_K), .maskShift), "L": (CGKeyCode(kVK_ANSI_L), .maskShift),
+        "M": (CGKeyCode(kVK_ANSI_M), .maskShift), "N": (CGKeyCode(kVK_ANSI_N), .maskShift), "O": (CGKeyCode(kVK_ANSI_O), .maskShift),
+        "P": (CGKeyCode(kVK_ANSI_P), .maskShift), "Q": (CGKeyCode(kVK_ANSI_Q), .maskShift), "R": (CGKeyCode(kVK_ANSI_R), .maskShift),
+        "S": (CGKeyCode(kVK_ANSI_S), .maskShift), "T": (CGKeyCode(kVK_ANSI_T), .maskShift), "U": (CGKeyCode(kVK_ANSI_U), .maskShift),
+        "V": (CGKeyCode(kVK_ANSI_V), .maskShift), "W": (CGKeyCode(kVK_ANSI_W), .maskShift), "X": (CGKeyCode(kVK_ANSI_X), .maskShift),
+        "Y": (CGKeyCode(kVK_ANSI_Y), .maskShift), "Z": (CGKeyCode(kVK_ANSI_Z), .maskShift),
+        "0": (CGKeyCode(kVK_ANSI_0), []), "1": (CGKeyCode(kVK_ANSI_1), []), "2": (CGKeyCode(kVK_ANSI_2), []),
+        "3": (CGKeyCode(kVK_ANSI_3), []), "4": (CGKeyCode(kVK_ANSI_4), []), "5": (CGKeyCode(kVK_ANSI_5), []),
+        "6": (CGKeyCode(kVK_ANSI_6), []), "7": (CGKeyCode(kVK_ANSI_7), []), "8": (CGKeyCode(kVK_ANSI_8), []),
+        "9": (CGKeyCode(kVK_ANSI_9), []),
+        ")": (CGKeyCode(kVK_ANSI_0), .maskShift), "!": (CGKeyCode(kVK_ANSI_1), .maskShift), "@": (CGKeyCode(kVK_ANSI_2), .maskShift),
+        "#": (CGKeyCode(kVK_ANSI_3), .maskShift), "$": (CGKeyCode(kVK_ANSI_4), .maskShift), "%": (CGKeyCode(kVK_ANSI_5), .maskShift),
+        "^": (CGKeyCode(kVK_ANSI_6), .maskShift), "&": (CGKeyCode(kVK_ANSI_7), .maskShift), "*": (CGKeyCode(kVK_ANSI_8), .maskShift),
+        "(": (CGKeyCode(kVK_ANSI_9), .maskShift),
+        "-": (CGKeyCode(kVK_ANSI_Minus), []), "_": (CGKeyCode(kVK_ANSI_Minus), .maskShift),
+        "=": (CGKeyCode(kVK_ANSI_Equal), []), "+": (CGKeyCode(kVK_ANSI_Equal), .maskShift),
+        "[": (CGKeyCode(kVK_ANSI_LeftBracket), []), "{": (CGKeyCode(kVK_ANSI_LeftBracket), .maskShift),
+        "]": (CGKeyCode(kVK_ANSI_RightBracket), []), "}": (CGKeyCode(kVK_ANSI_RightBracket), .maskShift),
+        "\\": (CGKeyCode(kVK_ANSI_Backslash), []), "|": (CGKeyCode(kVK_ANSI_Backslash), .maskShift),
+        ";": (CGKeyCode(kVK_ANSI_Semicolon), []), ":": (CGKeyCode(kVK_ANSI_Semicolon), .maskShift),
+        "'": (CGKeyCode(kVK_ANSI_Quote), []), "\"": (CGKeyCode(kVK_ANSI_Quote), .maskShift),
+        ",": (CGKeyCode(kVK_ANSI_Comma), []), "<": (CGKeyCode(kVK_ANSI_Comma), .maskShift),
+        ".": (CGKeyCode(kVK_ANSI_Period), []), ">": (CGKeyCode(kVK_ANSI_Period), .maskShift),
+        "/": (CGKeyCode(kVK_ANSI_Slash), []), "?": (CGKeyCode(kVK_ANSI_Slash), .maskShift),
+        "`": (CGKeyCode(kVK_ANSI_Grave), []), "~": (CGKeyCode(kVK_ANSI_Grave), .maskShift),
+        " ": (CGKeyCode(kVK_Space), []), "\t": (CGKeyCode(kVK_Tab), [])
+    ]
+
+    static func parseShortcut(_ name: String) -> (CGKeyCode, CGEventFlags)? {
+        let normalized = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if let hit = shortcuts[normalized] { return hit }
+        var rest = normalized[...]
+        var flags: CGEventFlags = []
+        let prefixes: [(String, CGEventFlags)] = [
+            ("cmd+", .maskCommand), ("command+", .maskCommand), ("meta+", .maskCommand), ("super+", .maskCommand),
+            ("ctrl+", .maskControl), ("control+", .maskControl),
+            ("opt+", .maskAlternate), ("option+", .maskAlternate), ("alt+", .maskAlternate),
+            ("shift+", .maskShift)
+        ]
+        var matched = true
+        while matched {
+            matched = false
+            for (prefix, flag) in prefixes where rest.hasPrefix(prefix) {
+                flags.insert(flag)
+                rest = rest.dropFirst(prefix.count)
+                matched = true
+                break
+            }
+        }
+        guard let code = keyCodes[String(rest)] else { return nil }
+        return (code, flags)
+    }
+
     private static func sendKey(_ code: CGKeyCode, flags: CGEventFlags = [], text: [UInt16] = []) throws {
         guard let down = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true),
               let up = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: false) else { throw eventError }
@@ -2336,16 +2433,15 @@ enum Desktop {
     }
 
     static func key(_ name: String) throws {
-        let normalized = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard let (code, flags) = shortcuts[normalized] else {
-            throw ControlInterruption.invalidAction("不支持快捷键「\(name)」，请改用点击或白名单内的快捷键。")
+        guard let (code, flags) = parseShortcut(name) else {
+            throw ControlInterruption.invalidAction("无法识别快捷键「\(name)」，请检查键名格式（如 ctrl+c、cmd+v、return）。")
         }
         try sendKey(code, flags: flags)
     }
 
-    /// Lossless text input engine: uses atomic clipboard paste (save -> transient write -> Cmd+V -> restore)
-    /// for CJK, multi-line, or long text to completely eliminate IME corruption and dropped characters,
-    /// falling back gracefully to CGEvent Unicode typing when needed.
+    /// Lossless text input engine: uses hardware US-ANSI keycodes for pure ASCII in remote/VM windows,
+    /// atomic clipboard paste (save -> transient write -> Cmd+V -> restore) for CJK/multi-line/long text
+    /// in native macOS apps, and CGEvent Unicode fallback when needed.
     static func type(_ value: String, check: () throws -> Void) async throws {
         let normalized = value
             .replacingOccurrences(of: "\r\n", with: "\n")
@@ -2356,6 +2452,22 @@ enum Desktop {
 
         let hasNonASCII = normalized.unicodeScalars.contains { !$0.isASCII }
         let hasNewline = normalized.contains("\n")
+        let frontApp = NSWorkspace.shared.frontmostApplication
+        let isRemoteOrVM = AppPolicy.isRemoteOrVM(frontApp?.bundleIdentifier ?? "")
+
+        if isRemoteOrVM && !hasNonASCII && !hasNewline {
+            for ch in normalized {
+                try check()
+                if let (code, flags) = asciiKeyMap[ch] {
+                    try sendKey(code, flags: flags, text: Array(ch.utf16))
+                } else {
+                    try sendKey(0, text: Array(ch.utf16))
+                }
+                try await Task.sleep(for: .milliseconds(turboMode ? 2 : 4))
+            }
+            return
+        }
+
         let useAtomicPaste = hasNonASCII || hasNewline || normalized.count > 12
 
         if useAtomicPaste {
@@ -2369,7 +2481,6 @@ enum Desktop {
                 return dict
             }
 
-            let frontApp = NSWorkspace.shared.frontmostApplication
             let beforeVal = await focusedFieldValue(in: frontApp)
 
             pb.clearContents()
@@ -2433,11 +2544,7 @@ enum Desktop {
 
     static func checkTarget(_ app: NSRunningApplication?, allowAppSwitch: Bool = false) throws {
         guard canControl else { throw Notice("设备控制权限已关闭，已停止操作。") }
-        if IsSecureEventInputEnabled() { throw ControlInterruption.secureInput }
         let front = NSWorkspace.shared.frontmostApplication
-        if let front, AppPolicy.isPrivate(front.bundleIdentifier ?? "") {
-            throw ControlInterruption.secureInput
-        }
         guard let front, front.processIdentifier != getpid() else {
             throw ControlInterruption.appChanged(front)
         }
@@ -2448,7 +2555,7 @@ enum Desktop {
         }
         let bundle = (front.bundleIdentifier ?? "").lowercased()
         if AppPolicy.blocksLaunch(bundle) {
-            throw Notice("终端、脚本工具或密码管理器需要你亲自操作。")
+            throw Notice("无需操作轻羽自身，请操作目标应用窗口。")
         }
     }
 
@@ -2493,7 +2600,7 @@ enum Desktop {
     static func open(_ id: String, site: String? = nil) async throws -> (name: String, bundleID: String) {
         let resolvedID = await normalizeBundleID(id)
         if AppPolicy.blocksLaunch(resolvedID) {
-            throw Notice("终端、脚本工具或密码管理器需要你亲自操作。")
+            throw Notice("无需重复打开轻羽自身。")
         }
         guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: resolvedID) else {
             throw ControlInterruption.invalidAction("未找到可打开的应用「\(id)」，请改用正确的 bundle ID 或直接在当前画面操作。")

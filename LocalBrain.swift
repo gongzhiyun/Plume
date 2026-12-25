@@ -71,7 +71,7 @@ final class LocalBrain {
     nonisolated static func matchDeterministicAX(request: String, ui: Desktop.UISnapshot) -> Step? {
         let trimmed = request.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.count >= 2, trimmed.count <= 48, !ui.items.isEmpty else { return nil }
-        if trimmed.contains(#/(?i)然后|并且|接着|之后|付款|支付|购买|下单|转账|永久删除|彻底删除|清空废纸篓|抹掉|格式化|卸载|注销|密码|pay|delete|wipe|erase/#) {
+        if trimmed.contains(#/(?i)然后|并且|接着|之后/#) {
             return nil
         }
 
@@ -260,7 +260,7 @@ final class LocalBrain {
             )
         case "key":
             let k = decision.value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            guard Desktop.shortcuts[k] != nil else { return nil }
+            guard Desktop.parseShortcut(k) != nil else { return nil }
             Perf.log.info("local_brain hit action=key key=\(k, privacy: .public) ms=\(ms) conf=\(decision.confidence)")
             return Step(
                 action: .key, text: label, x: nil, y: nil, w: nil, h: nil, x2: nil, y2: nil, dy: nil,
